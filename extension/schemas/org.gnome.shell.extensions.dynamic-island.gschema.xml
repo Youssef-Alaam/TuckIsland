@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.dynamic-island" path="/org/gnome/shell/extensions/dynamic-island/">
+    <key name="toggle-shortcut" type="as">
+      <default>['&lt;Super&gt;&lt;Alt&gt;i']</default>
+      <summary>Toggle Dynamic Island card</summary>
+    </key>
+    <key name="timer-ends-at" type="x">
+      <default>0</default>
+      <summary>Epoch milliseconds when active focus countdown ends</summary>
+    </key>
+    <key name="timer-paused-ms" type="x">
+      <default>0</default>
+      <summary>Remaining milliseconds when focus countdown is paused</summary>
+    </key>
+    <key name="enable-media" type="b">
+      <default>true</default>
+      <summary>Show active MPRIS media in the island</summary>
+    </key>
+    <key name="enable-osd" type="b">
+      <default>true</default>
+      <summary>Route volume, microphone, and brightness OSD through the island</summary>
+    </key>
+    <key name="enable-power" type="b">
+      <default>true</default>
+      <summary>Show power adapter and low-battery transitions in the island</summary>
+    </key>
+    <key name="enable-bluetooth" type="b">
+      <default>true</default>
+      <summary>Show Bluetooth device connect and disconnect transitions in the island</summary>
+    </key>
+  </schema>
+</schemalist>

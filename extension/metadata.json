@@ -1,0 +1,9 @@
+{
+  "uuid": "dynamic-island@fedora.local",
+  "name": "Dynamic Island for Fedora",
+  "description": "Top-bar live activity island anchored to the GNOME clock on Fedora Linux.",
+  "shell-version": ["49"],
+  "session-modes": ["user"],
+  "settings-schema": "org.gnome.shell.extensions.dynamic-island",
+  "version": 1
+}
