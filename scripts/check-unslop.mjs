@@ -6,6 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const STYLESHEET = join(ROOT, 'extension', 'stylesheet.css');
+const PREFS = join(ROOT, 'extension', 'prefs.js');
 const SHELL_DIR = join(ROOT, 'extension', 'shell');
 
 const BANNED_TOKENS = [
@@ -472,6 +473,11 @@ let checked = 0;
 if (existsSync(STYLESHEET)) {
     checked++;
     checkCss(relative(ROOT, STYLESHEET), readFileSync(STYLESHEET, 'utf8'), violations);
+}
+
+if (existsSync(PREFS)) {
+    checked++;
+    checkShellJs(relative(ROOT, PREFS), readFileSync(PREFS, 'utf8'), violations);
 }
 
 if (existsSync(SHELL_DIR)) {

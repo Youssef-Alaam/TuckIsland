@@ -65,13 +65,17 @@ This compiles the GSettings schema, bundles `extension/` into `dist/dynamic-isla
 | --- | --- |
 | ![Preferences](artifacts/screenshots/12-preferences.png) | ![Blur my Shell coexistence](artifacts/screenshots/13-blur-my-shell-coexistence.png) |
 
+| 2560x1600 HiDPI (1.333x, 24h) |
+| --- |
+| ![HiDPI 2560x1600](artifacts/screenshots/14-hidpi-2560x1600.png) |
+
 ## Verification
 
 ```bash
 bash scripts/verify.sh
 ```
 
-The verification run checks for forbidden comments, runs the unslop style gate, executes the test suites under both `node` and `gjs -m`, and captures headless GNOME Shell screenshots. Pass `--skip-screenshots` to run only the static and test gates.
+The verification run checks for forbidden comments, runs the unslop style gate, executes the test suites under both `node` and `gjs -m`, captures headless GNOME Shell screenshots and Blur my Shell coexistence checks, and validates Fedora extension packaging. Pass `--skip-screenshots` to skip the headless GNOME Shell screenshot and coexistence runs while still running the static, test, and packaging gates.
 
 ## D-Bus Control
 
