@@ -37,6 +37,34 @@ bash scripts/uninstall-fedora.sh
 
 This disables the extension, removes its installed files, and resets its settings with `dconf`.
 
+## Preferences
+
+```bash
+gnome-extensions prefs dynamic-island@fedora.local
+```
+
+## Packaging
+
+```bash
+bash scripts/package-fedora.sh
+```
+
+This compiles the GSettings schema, bundles `extension/` into `dist/dynamic-island@fedora.local.shell-extension.zip`, verifies the archive contents, and prints the bundle path, byte size, and SHA-256.
+
+## Screenshots
+
+| Compact | Expanded media |
+| --- | --- |
+| ![Split media and timer](artifacts/screenshots/04-split-media-timer.png) | ![Expanded media](artifacts/screenshots/08-expanded-media.png) |
+
+| Expanded timer | Volume HUD |
+| --- | --- |
+| ![Expanded timer](artifacts/screenshots/09-expanded-timer.png) | ![Volume HUD](artifacts/screenshots/05-osd-volume.png) |
+
+| Libadwaita Preferences | Blur my Shell coexistence |
+| --- | --- |
+| ![Preferences](artifacts/screenshots/12-preferences.png) | ![Blur my Shell coexistence](artifacts/screenshots/13-blur-my-shell-coexistence.png) |
+
 ## Verification
 
 ```bash

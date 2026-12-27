@@ -104,9 +104,24 @@ export function attachTimer({ scope, settings, extension, dispatch, now }) {
         extension.getLogger().warn(`Shortcut ${settings.get_strv(SHORTCUT_KEY)} is unavailable`);
     local.defer(() => Main.wm.removeKeybinding(SHORTCUT_KEY));
 
+    let writing = false;
+    const forgetCleared = () => {
+        if (writing || readCountdown(settings) !== null)
+            return;
+        toggle.showCountdown(null);
+        dispatch({ type: 'sense', at: now(), signal: { tag: 'countdown', countdown: null } });
+    };
+    for (const key of [ENDS_AT_KEY, PAUSED_KEY])
+        local.connect(settings, `changed::${key}`, forgetCleared);
+
     const perform = ({ action, countdown }) => {
         if (action === 'persist') {
-            writeCountdown(settings, countdown);
+            writing = true;
+            try {
+                writeCountdown(settings, countdown);
+            } finally {
+                writing = false;
+            }
             toggle.showCountdown(countdown);
         } else if (action === 'complete') {
             announceCompletion();

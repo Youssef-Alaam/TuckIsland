@@ -20,6 +20,16 @@ const REMOTE_ART = /^https?:/i;
 const ART_TIMEOUT_SECONDS = 15;
 const ART_CHUNK_BYTES = 64 * 1024;
 const MAX_ART_BYTES = 8 * 1024 * 1024;
+const MAX_CACHED_ART = 32;
+const ART_LISTING_BATCH = 64;
+const MODIFIED_ATTRIBUTE = Gio.FILE_ATTRIBUTE_TIME_MODIFIED;
+const MODIFIED_USEC_ATTRIBUTE = Gio.FILE_ATTRIBUTE_TIME_MODIFIED_USEC;
+const ART_LISTING_ATTRIBUTES = [
+    Gio.FILE_ATTRIBUTE_STANDARD_NAME,
+    Gio.FILE_ATTRIBUTE_STANDARD_TYPE,
+    MODIFIED_ATTRIBUTE,
+    MODIFIED_USEC_ATTRIBUTE,
+].join(',');
 
 let Soup = null;
 try {
@@ -99,6 +109,62 @@ async function downloadArt(session, url, file, cancellable) {
     }
 }
 
+async function listCachedArt(directory) {
+    const enumerator = await finishAsync(
+        done => directory.enumerate_children_async(
+            ART_LISTING_ATTRIBUTES, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
+            GLib.PRIORITY_LOW, null, done),
+        result => directory.enumerate_children_finish(result));
+    const entries = [];
+    try {
+        for (;;) {
+            const batch = await finishAsync(
+                done => enumerator.next_files_async(ART_LISTING_BATCH, GLib.PRIORITY_LOW, null, done),
+                result => enumerator.next_files_finish(result));
+            if (batch.length === 0)
+                return entries;
+            for (const info of batch) {
+                if (info.get_file_type() !== Gio.FileType.REGULAR)
+                    continue;
+                entries.push({
+                    name: info.get_name(),
+                    modifiedUs: info.get_attribute_uint64(MODIFIED_ATTRIBUTE) * 1_000_000 +
+                        info.get_attribute_uint32(MODIFIED_USEC_ATTRIBUTE),
+                });
+            }
+        }
+    } finally {
+        enumerator.close_async(GLib.PRIORITY_LOW, null, null);
+    }
+}
+
+async function pruneCachedArt(newest) {
+    try {
+        const directory = newest.get_parent();
+        const older = (await listCachedArt(directory))
+            .filter(({ name }) => name !== newest.get_basename())
+            .sort((left, right) => right.modifiedUs - left.modifiedUs);
+        await Promise.allSettled(older.slice(MAX_CACHED_ART - 1).map(({ name }) => {
+            const file = directory.get_child(name);
+            return finishAsync(
+                done => file.delete_async(GLib.PRIORITY_LOW, null, done),
+                result => file.delete_finish(result));
+        }));
+    } catch (error) {
+        console.debug(`Dynamic Island: could not prune artwork: ${error.message}`);
+    }
+}
+
+function markArtUsed(file) {
+    try {
+        file.set_attribute_uint64(
+            MODIFIED_ATTRIBUTE, Math.floor(GLib.get_real_time() / 1_000_000),
+            Gio.FileQueryInfoFlags.NONE, null);
+    } catch (error) {
+        console.debug(`Dynamic Island: could not refresh cached artwork: ${error.message}`);
+    }
+}
+
 function createArtCache(onCached) {
     const directory = GLib.build_filenamev([GLib.get_user_cache_dir(), 'dynamic-island', 'art']);
     let session = null;
@@ -113,6 +179,7 @@ function createArtCache(onCached) {
         try {
             session ??= new Soup.Session({ timeout: ART_TIMEOUT_SECONDS });
             await downloadArt(session, request.url, file, request.cancellable);
+            pruneCachedArt(file);
             if (request !== current)
                 return;
             request.uri = file.get_uri();
@@ -138,7 +205,9 @@ function createArtCache(onCached) {
             cancellable: new Gio.Cancellable(),
         };
         current = request;
-        if (!cached && Soup !== null)
+        if (cached)
+            markArtUsed(file);
+        else if (Soup !== null)
             load(request, file);
         return request.uri;
     };

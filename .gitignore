@@ -1,3 +1,4 @@
 extension/schemas/gschemas.compiled
+dist/
 /core.[0-9]*
 *.log

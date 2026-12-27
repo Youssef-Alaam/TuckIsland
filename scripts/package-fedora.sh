@@ -1,0 +1,98 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+UUID="dynamic-island@fedora.local"
+OUT_DIR="$ROOT/dist"
+
+while [[ $# -gt 0 ]]; do
+  case "$1" in
+    --out-dir)
+      if [[ $# -lt 2 ]]; then
+        echo "usage: $0 [--out-dir <dir>]" >&2
+        exit 2
+      fi
+      OUT_DIR="$2"
+      shift 2
+      ;;
+    --out-dir=*)
+      OUT_DIR="${1#--out-dir=}"
+      shift
+      ;;
+    *)
+      echo "unknown option: $1" >&2
+      echo "usage: $0 [--out-dir <dir>]" >&2
+      exit 2
+      ;;
+  esac
+done
+
+if [[ -z "$OUT_DIR" ]]; then
+  echo "out dir must not be empty" >&2
+  exit 2
+fi
+
+mkdir -p "$OUT_DIR"
+OUT_DIR="$(cd "$OUT_DIR" && pwd)"
+
+if [[ ! -f "$ROOT/extension/metadata.json" ]]; then
+  echo "missing extension/metadata.json" >&2
+  exit 1
+fi
+
+glib-compile-schemas "$ROOT/extension/schemas"
+
+gnome-extensions pack "$ROOT/extension" \
+  --force \
+  --out-dir "$OUT_DIR" \
+  --schema="schemas/org.gnome.shell.extensions.dynamic-island.gschema.xml" \
+  --extra-source=core \
+  --extra-source=shell \
+  --extra-source=sources
+
+ZIP="$OUT_DIR/$UUID.shell-extension.zip"
+
+if [[ ! -f "$ZIP" ]]; then
+  echo "expected bundle not found: $ZIP" >&2
+  exit 1
+fi
+
+(
+  cd "$ROOT/extension"
+  zip -q "$ZIP" schemas/gschemas.compiled
+)
+
+LISTING="$(unzip -Z1 "$ZIP")"
+
+REQUIRED=(
+  metadata.json
+  extension.js
+  stylesheet.css
+  schemas/gschemas.compiled
+  core/island.js
+  shell/surface.js
+  sources/desk.js
+)
+
+if [[ -f "$ROOT/extension/prefs.js" ]]; then
+  REQUIRED+=("prefs.js")
+fi
+
+for entry in "${REQUIRED[@]}"; do
+  if ! printf '%s\n' "$LISTING" | grep -Fxq "$entry"; then
+    echo "missing required bundle entry: $entry" >&2
+    exit 1
+  fi
+done
+
+if printf '%s\n' "$LISTING" | grep -Eq '^(tests|scripts|artifacts)/'; then
+  echo "bundle contains forbidden paths" >&2
+  printf '%s\n' "$LISTING" | grep -E '^(tests|scripts|artifacts)/' >&2
+  exit 1
+fi
+
+SIZE="$(stat -c%s "$ZIP")"
+
+echo "Bundle: $ZIP"
+echo "Size: $SIZE bytes"
+sha256sum "$ZIP"
