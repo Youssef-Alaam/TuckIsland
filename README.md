@@ -29,6 +29,10 @@ The script compiles the GSettings schema, copies the extension into `${XDG_DATA_
 
 On Wayland, log out and back in after installing or updating extension code so GNOME Shell loads the new version.
 
+## Boot auto-start and resource use
+
+Once installed, GNOME Shell loads Dynamic Island automatically on every Fedora login: the installer sets `org.gnome.shell disable-user-extensions` to `false` and adds `dynamic-island@fedora.local` to `org.gnome.shell enabled-extensions` without removing your other enabled extensions. The extension is event-driven and keeps zero idle timers, so it wakes only for session events and active timers rather than polling.
+
 ## Uninstallation
 
 ```bash

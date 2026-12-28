@@ -3,6 +3,8 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { Scope } from './scope.js';
+
 function panelDateMenu() {
     return Main.panel.statusArea.dateMenu ?? null;
 }
@@ -134,37 +136,61 @@ export function createHost({ scope }) {
         return GLib.SOURCE_REMOVE;
     };
 
+    let observation = null;
     const queueMetrics = () => {
-        if (metricsIdle === 0)
+        if (observation && metricsIdle === 0)
             metricsIdle = GLib.idle_add(GLib.PRIORITY_DEFAULT_IDLE, flushMetrics);
     };
 
-    scope.defer(() => {
+    const dateMenu = panelDateMenu();
+
+    const startObserving = () => {
+        observation = new Scope();
+        lastMetricsKey = '';
+        const themeContext = St.ThemeContext.get_for_stage(global.stage);
+        observation.connect(layoutManager, 'monitors-changed', queueMetrics);
+        observation.connect(layoutManager.panelBox, 'notify::allocation', queueMetrics);
+        observation.connect(themeContext, 'changed', queueMetrics);
+        observation.connect(themeContext, 'notify::scale-factor', queueMetrics);
+        for (const box of [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox]) {
+            if (box)
+                observation.connect(box, 'notify::allocation', queueMetrics);
+        }
+        if (dateMenu) {
+            observation.connect(dateMenu._clockDisplay, 'notify::allocation', queueMetrics);
+            observation.connect(dateMenu._indicator, 'notify::allocation', queueMetrics);
+            observation.connect(dateMenu._clockDisplay, 'notify::text', () => {
+                notify(clockListeners);
+                queueMetrics();
+            });
+        }
+    };
+
+    const stopObserving = () => {
+        observation?.dispose();
+        observation = null;
         if (metricsIdle !== 0)
             GLib.source_remove(metricsIdle);
         metricsIdle = 0;
+    };
+
+    const setObserving = observing => {
+        if (Boolean(observing) === Boolean(observation))
+            return;
+        if (observing)
+            startObserving();
+        else
+            stopObserving();
+    };
+
+    scope.defer(() => {
+        stopObserving();
         metricsListeners.clear();
         clockListeners.clear();
         openListeners.clear();
     });
 
-    scope.connect(layoutManager, 'monitors-changed', queueMetrics);
-    scope.connect(layoutManager.panelBox, 'notify::allocation', queueMetrics);
-    scope.connect(St.ThemeContext.get_for_stage(global.stage), 'changed', queueMetrics);
-    scope.connect(St.ThemeContext.get_for_stage(global.stage), 'notify::scale-factor', queueMetrics);
-    for (const box of [Main.panel._leftBox, Main.panel._centerBox, Main.panel._rightBox]) {
-        if (box)
-            scope.connect(box, 'notify::allocation', queueMetrics);
-    }
-
-    const dateMenu = panelDateMenu();
     if (dateMenu) {
-        scope.connect(dateMenu._clockDisplay, 'notify::allocation', queueMetrics);
-        scope.connect(dateMenu._indicator, 'notify::allocation', queueMetrics);
-        scope.connect(dateMenu._clockDisplay, 'notify::text', () => {
-            notify(clockListeners);
-            queueMetrics();
-        });
         scope.connect(dateMenu._indicator, 'notify::visible', () => {
             notify(clockListeners);
             queueMetrics();
@@ -188,8 +214,6 @@ export function createHost({ scope }) {
     scope.connect(Main.overview, 'showing', () => notify(openListeners, { kind: 'overview', open: true }));
     scope.connect(Main.overview, 'hidden', () => notify(openListeners, { kind: 'overview', open: false }));
 
-    queueMetrics();
-
     const subscribe = (listeners, fn) => {
         listeners.add(fn);
         return () => listeners.delete(fn);
@@ -206,6 +230,7 @@ export function createHost({ scope }) {
         isCalendarOpen: calendarOpen,
         setIslandActive,
         setCardExpanded,
+        setObserving,
         isPrimaryFullscreen: () => Boolean(layoutManager.primaryMonitor?.inFullscreen),
         getPanelHeight,
         toggleCalendar: () => panelDateMenu()?.menu?.toggle(),

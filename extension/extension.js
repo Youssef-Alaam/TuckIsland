@@ -10,7 +10,9 @@ import { createSurface } from './shell/surface.js';
 import { createDesk } from './sources/desk.js';
 
 const US_PER_MS = 1000;
-const MAX_WAKE_DELAY_MS = 30000;
+const MS_PER_SECOND = 1000;
+const COARSE_WAKE_MIN_MS = 5000;
+const MAX_COARSE_WAKE_SECONDS = 30;
 
 function createClock() {
     let latestMs = -Infinity;
@@ -26,16 +28,22 @@ function createClock() {
 
     const wakeAt = (at, fn) => {
         let sourceId = 0;
+        const onTimeout = () => {
+            sourceId = 0;
+            if (now() < at)
+                arm();
+            else
+                fn();
+            return GLib.SOURCE_REMOVE;
+        };
         const arm = () => {
-            const delayMs = Math.min(MAX_WAKE_DELAY_MS, Math.max(0, Math.ceil(at - now())));
-            sourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, () => {
-                sourceId = 0;
-                if (now() < at)
-                    arm();
-                else
-                    fn();
-                return GLib.SOURCE_REMOVE;
-            });
+            const delayMs = Math.max(0, Math.ceil(at - now()));
+            if (delayMs < COARSE_WAKE_MIN_MS) {
+                sourceId = GLib.timeout_add(GLib.PRIORITY_DEFAULT, delayMs, onTimeout);
+                return;
+            }
+            const seconds = Math.min(MAX_COARSE_WAKE_SECONDS, Math.floor(delayMs / MS_PER_SECOND) - 1);
+            sourceId = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, seconds, onTimeout);
         };
         arm();
         return () => {

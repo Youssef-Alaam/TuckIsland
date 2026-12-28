@@ -56,43 +56,20 @@ export function createSurface({ scope, emitGesture }) {
         coordinate: Clutter.BindCoordinate.SIZE,
     }));
 
-    const housing = new St.Widget({
-        style_class: 'di-housing bms-popup-blur-skip',
-        reactive: true,
-        track_hover: true,
-        clip_to_allocation: true,
-    });
     bindSize(stage, root);
-    bindSize(housing, stage);
-    stage.add_child(housing);
 
-    const views = { ...createPillViews({ emitGesture: emit }), ...createCardViews({ emitGesture: emit }) };
-    const anchors = new Map();
-    for (const view of Object.values(views)) {
-        view.actor.visible = false;
-        housing.add_child(view.actor);
-    }
-    own.defer(() => views.media.cancel());
-
-    const clock = createClock({ emitGesture: emit });
-    housing.add_child(clock.button);
-    housing.add_child(clock.dot);
-
-    const radius = new St.Adjustment({ actor: housing, lower: 0, upper: 1024, value: 0 });
-    let scaleFactor = 1;
-    own.connect(radius, 'notify::value', () => {
-        housing.set_style(`border-radius: ${Math.round(radius.value / scaleFactor)}px;`);
-    });
-
+    let parts = null;
     let face = { tag: 'rest' };
-    let layout = computeLayout(face, host.getMetrics());
-    let metrics = host.getMetrics();
+    let layout = null;
+    let metrics = null;
+    let scaleFactor = 1;
     let currentView = null;
     let shown = false;
     let geometryKey = '';
     let clockAnchor = { x: 0, y: 0 };
     let dotAnchor = { x: 0, y: 0 };
     let grab = null;
+    const anchors = new Map();
 
     const place = (actor, anchor) => {
         actor.translation_x = anchor.x - root.x;
@@ -102,12 +79,11 @@ export function createSurface({ scope, emitGesture }) {
     const follow = () => {
         for (const [view, anchor] of anchors)
             place(view.actor, anchor);
-        place(clock.button, clockAnchor);
-        place(clock.dot, dotAnchor);
+        place(parts.clock.button, clockAnchor);
+        place(parts.clock.dot, dotAnchor);
     };
 
-    own.connect(root, 'notify::x', follow);
-    own.connect(root, 'notify::y', follow);
+    own.defer(() => parts?.views.media.cancel());
 
     const releaseModal = () => {
         if (!grab)
@@ -135,7 +111,7 @@ export function createSurface({ scope, emitGesture }) {
         grab = Main.pushModal(root, { actionMode: Shell.ActionMode.POPUP });
     };
 
-    own.connect(root, 'captured-event', (_actor, event) => {
+    const onCapturedEvent = (housing, event) => {
         if (!grab)
             return Clutter.EVENT_PROPAGATE;
         const type = event.type();
@@ -161,20 +137,60 @@ export function createSurface({ scope, emitGesture }) {
             }
         }
         return Clutter.EVENT_PROPAGATE;
+    };
+
+    own.defer(() => {
+        if (parts)
+            global.focus_manager.remove_group(root);
     });
 
-    global.focus_manager.add_group(root);
-    own.defer(() => global.focus_manager.remove_group(root));
+    const createViews = () => {
+        const housing = new St.Widget({
+            style_class: 'di-housing bms-popup-blur-skip',
+            reactive: true,
+            track_hover: true,
+            clip_to_allocation: true,
+        });
+        bindSize(housing, stage);
+        stage.add_child(housing);
 
-    const wind = createScrollWinder(emit);
-    own.connect(housing, 'scroll-event', (_actor, event) => wind(event));
-    own.connect(housing, 'button-release-event', (_actor, event) => {
-        if (event.get_button() !== Clutter.BUTTON_MIDDLE)
-            return Clutter.EVENT_PROPAGATE;
-        emit({ tag: 'media', action: 'toggle' });
-        return Clutter.EVENT_STOP;
-    });
-    own.connect(housing, 'notify::hover', () => emit({ tag: housing.hover ? 'enter' : 'leave' }));
+        const views = { ...createPillViews({ emitGesture: emit }), ...createCardViews({ emitGesture: emit }) };
+        for (const view of Object.values(views)) {
+            view.actor.visible = false;
+            housing.add_child(view.actor);
+        }
+
+        const clock = createClock({ emitGesture: emit });
+        housing.add_child(clock.button);
+        housing.add_child(clock.dot);
+
+        const radius = new St.Adjustment({ actor: housing, lower: 0, upper: 1024, value: 0 });
+        own.connect(radius, 'notify::value', () => {
+            housing.set_style(`border-radius: ${Math.round(radius.value / scaleFactor)}px;`);
+        });
+
+        own.connect(root, 'notify::x', follow);
+        own.connect(root, 'notify::y', follow);
+        own.connect(root, 'captured-event', (_actor, event) => onCapturedEvent(housing, event));
+        global.focus_manager.add_group(root);
+
+        const wind = createScrollWinder(emit);
+        own.connect(housing, 'scroll-event', (_actor, event) => wind(event));
+        own.connect(housing, 'button-release-event', (_actor, event) => {
+            if (event.get_button() !== Clutter.BUTTON_MIDDLE)
+                return Clutter.EVENT_PROPAGATE;
+            emit({ tag: 'media', action: 'toggle' });
+            return Clutter.EVENT_STOP;
+        });
+        own.connect(housing, 'notify::hover', () => emit({ tag: housing.hover ? 'enter' : 'leave' }));
+
+        return { housing, views, clock, radius };
+    };
+
+    const ensureViews = () => {
+        parts ??= createViews();
+        return parts;
+    };
 
     const showView = (view, animate) => {
         const duration = animate ? MOTION.contentMs : 0;
@@ -187,6 +203,7 @@ export function createSurface({ scope, emitGesture }) {
         view.actor.remove_all_transitions();
         view.actor.opacity = previous ? 0 : 255;
         view.actor.show();
+        const { housing, clock } = parts;
         housing.set_child_above_sibling(view.actor, null);
         housing.set_child_above_sibling(clock.button, null);
         housing.set_child_above_sibling(clock.dot, null);
@@ -194,6 +211,7 @@ export function createSurface({ scope, emitGesture }) {
     };
 
     const updateClock = () => {
+        const { clock } = parts;
         clock.update(host.getClockText(), clockStyle(host.getClockStyle()));
         const scale = metrics.scaleFactor || 1;
         const height = SIZES.pillHeight * scale;
@@ -221,7 +239,7 @@ export function createSurface({ scope, emitGesture }) {
 
     const hideStage = () => {
         stage.hide();
-        for (const view of Object.values(views))
+        for (const view of Object.values(parts.views))
             view.actor.hide();
         anchors.clear();
         currentView = null;
@@ -229,6 +247,7 @@ export function createSurface({ scope, emitGesture }) {
         geometryKey = '';
         root.set_position(layout.x, layout.y);
         root.set_size(1, 1);
+        host.setObserving(false);
     };
 
     const collapse = animate => {
@@ -250,12 +269,14 @@ export function createSurface({ scope, emitGesture }) {
             width: layout.width,
             height: layout.height,
         }, MOTION.collapseMs);
-        easeValue(radius, layout.radius, MOTION.collapseMs);
+        easeValue(parts.radius, layout.radius, MOTION.collapseMs);
         easeProps(stage, { opacity: 0 }, MOTION.collapseMs, hideStage);
     };
 
     const expand = animate => {
+        const { views, clock, radius } = parts;
         const view = views[face.tag];
+        host.setObserving(true);
         const unreadWidth = updateClock();
         view.update(face, {
             layout,
@@ -302,16 +323,18 @@ export function createSurface({ scope, emitGesture }) {
     const apply = animate => {
         if (!mounted)
             return;
+        if (!CARD_FACES.has(face.tag))
+            parts?.views.media.cancel();
+        if (!shown && face.tag === 'rest')
+            return;
         metrics = host.getMetrics();
         scaleFactor = metrics.scaleFactor || 1;
         layout = computeLayout(face, metrics);
         const covered = host.isCalendarOpen();
         const fullscreen = host.isPrimaryFullscreen();
-        const active = layout.visible && !covered && Boolean(views[face.tag]);
+        const active = layout.visible && !covered && Boolean(ensureViews().views[face.tag]);
         const modal = active && wantsCard() && !fullscreen;
 
-        if (!CARD_FACES.has(face.tag))
-            views.media.cancel();
         setModal(modal);
         host.setCardExpanded(modal);
         host.setIslandActive(active);
@@ -345,7 +368,7 @@ export function createSurface({ scope, emitGesture }) {
     own.defer(() => {
         mounted = false;
         if (!destroyed) {
-            radius.remove_transition('value');
+            parts?.radius.remove_transition('value');
             root.remove_all_transitions();
             stage.remove_all_transitions();
         }
@@ -361,7 +384,9 @@ export function createSurface({ scope, emitGesture }) {
             apply(true);
         },
         getMetrics: () => host.getMetrics(),
-        getLayout: () => layout,
+        getLayout: () => !shown && face.tag === 'rest'
+            ? computeLayout(face, host.getMetrics())
+            : layout,
         getHost: () => host,
         unmount: () => own.dispose(),
     };

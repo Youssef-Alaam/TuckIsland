@@ -14,6 +14,15 @@ const PROPERTIES_INTERFACE = 'org.freedesktop.DBus.Properties';
 const CALL_TIMEOUT_MS = 5000;
 const ENABLED_KEY = 'enable-media';
 const US_PER_MS = 1000;
+const TRACKED_PROPERTIES = new Set([
+    'Metadata',
+    'PlaybackStatus',
+    'CanGoNext',
+    'CanGoPrevious',
+    'CanSeek',
+    'Rate',
+    'Position',
+]);
 
 const MAX_LENGTH_US = 604800 * 1_000_000;
 const REMOTE_ART = /^https?:/i;
@@ -39,6 +48,10 @@ try {
 }
 
 const isPlayerName = name => name.startsWith(BUS_PREFIX) && name !== PROXY_BUS_NAME;
+
+const touchesTrack = ([, changedProperties, invalidatedProperties]) =>
+    [...Object.keys(changedProperties), ...invalidatedProperties]
+        .some(name => TRACKED_PROPERTIES.has(name));
 
 const textOr = (value, fallback) =>
     typeof value === 'string' && value.trim() !== '' ? value : fallback;
@@ -169,13 +182,27 @@ function createArtCache(onCached) {
     const directory = GLib.build_filenamev([GLib.get_user_cache_dir(), 'dynamic-island', 'art']);
     let session = null;
     let current = null;
+    let activeDownloads = 0;
+
+    const releaseSession = () => {
+        session?.abort();
+        session = null;
+    };
 
     const cancel = () => {
         current?.cancellable.cancel();
         current = null;
+        if (activeDownloads === 0)
+            releaseSession();
+    };
+
+    const dispose = () => {
+        cancel();
+        releaseSession();
     };
 
     const load = async (request, file) => {
+        activeDownloads++;
         try {
             session ??= new Soup.Session({ timeout: ART_TIMEOUT_SECONDS });
             await downloadArt(session, request.url, file, request.cancellable);
@@ -187,6 +214,10 @@ function createArtCache(onCached) {
         } catch (error) {
             if (request === current)
                 console.debug(`Dynamic Island: could not cache artwork: ${error.message}`);
+        } finally {
+            activeDownloads--;
+            if (activeDownloads === 0)
+                releaseSession();
         }
     };
 
@@ -212,7 +243,7 @@ function createArtCache(onCached) {
         return request.uri;
     };
 
-    return { resolve, cancel };
+    return { resolve, cancel, dispose };
 }
 
 function readPlayerProperties(properties, now) {
@@ -260,13 +291,12 @@ function toMedia(player, artUrl) {
     };
 }
 
-export function attachMpris({ scope, settings, emitSignal, now }) {
+function watchPlayers({ emitMedia, now }) {
     const local = new Scope();
     const bus = Gio.DBus.session;
     const cancellable = new Gio.Cancellable();
     const players = new Map();
     let activitySequence = 0;
-    let publishedMedia = false;
 
     const call = async (busName, path, interfaceName, method, parameters = null) => {
         const reply = await new Promise((resolve, reject) => {
@@ -308,14 +338,10 @@ export function attachMpris({ scope, settings, emitSignal, now }) {
     const publish = () => {
         if (cancellable.is_cancelled())
             return;
-        const player = settings.get_boolean(ENABLED_KEY) ? activePlayer() : null;
-        if (player === null && !publishedMedia)
-            return;
-        publishedMedia = player !== null;
+        const player = activePlayer();
         if (player === null)
             art.cancel();
-        const media = player === null ? null : toMedia(player, art.resolve(player.track.artUrl));
-        emitSignal({ tag: 'media', media });
+        emitMedia(player === null ? null : toMedia(player, art.resolve(player.track.artUrl)));
     };
     const art = createArtCache(publish);
 
@@ -378,7 +404,10 @@ export function attachMpris({ scope, settings, emitSignal, now }) {
         player.releases.push(
             subscribe(
                 busName, PROPERTIES_INTERFACE, 'PropertiesChanged', OBJECT_PATH,
-                PLAYER_INTERFACE, Gio.DBusSignalFlags.NONE, () => refresh(player)),
+                PLAYER_INTERFACE, Gio.DBusSignalFlags.NONE, parameters => {
+                    if (touchesTrack(parameters))
+                        refresh(player);
+                }),
             subscribe(
                 busName, PLAYER_INTERFACE, 'Seeked', OBJECT_PATH,
                 null, Gio.DBusSignalFlags.NONE, parameters => applySeek(player, parameters)));
@@ -467,14 +496,44 @@ export function attachMpris({ scope, settings, emitSignal, now }) {
             if (newOwner !== '')
                 addPlayer(busName);
         });
-    local.connect(settings, `changed::${ENABLED_KEY}`, publish);
+    local.defer(() => players.clear());
     local.defer(() => cancellable.cancel());
-    local.defer(() => art.cancel());
+    local.defer(() => art.dispose());
     discoverPlayers();
 
-    const detach = scope.defer(() => {
-        local.dispose();
-        players.clear();
-    });
-    return { perform, detach };
+    return { perform, dispose: () => local.dispose() };
+}
+
+export function attachMpris({ scope, settings, emitSignal, now }) {
+    const local = new Scope();
+    let watcher = null;
+    let publishedMedia = false;
+
+    const emitMedia = media => {
+        if (media === null && !publishedMedia)
+            return;
+        publishedMedia = media !== null;
+        emitSignal({ tag: 'media', media });
+    };
+
+    const close = () => {
+        watcher?.dispose();
+        watcher = null;
+    };
+
+    const sync = () => {
+        if (settings.get_boolean(ENABLED_KEY)) {
+            watcher ??= watchPlayers({ emitMedia, now });
+            return;
+        }
+        close();
+        emitMedia(null);
+    };
+
+    local.connect(settings, `changed::${ENABLED_KEY}`, sync);
+    local.defer(close);
+    sync();
+
+    const detach = scope.defer(() => local.dispose());
+    return { perform: command => watcher?.perform(command), detach };
 }
