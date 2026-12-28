@@ -79,8 +79,10 @@ REQUIRED=(
   core/feed.js
   core/remote.js
   core/scrollAxis.js
+  core/spectrum.js
   core/clips.js
   core/todos.js
+  core/urlDrop.js
   shell/dropTarget.js
   shell/shelf.js
   shell/lists.js
@@ -92,6 +94,7 @@ REQUIRED=(
   shell/pager.js
   shell/slider.js
   sources/apps.js
+  sources/audio.js
   sources/clipboard.js
   sources/utility.js
   sources/layouts.js
@@ -103,7 +106,11 @@ REQUIRED=(
   shell/surface.js
   shell/topBar.js
   shell/wave.js
+  shell/webDrop.js
   sources/desk.js
+  sources/web.js
+  icons/di-globe-symbolic.svg
+  icons/di-search-symbolic.svg
 )
 
 if [[ -f "$ROOT/extension/prefs.js" ]]; then

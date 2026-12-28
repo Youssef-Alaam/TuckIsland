@@ -1,7 +1,10 @@
 import Clutter from 'gi://Clutter';
+import Pango from 'gi://Pango';
 import St from 'gi://St';
 
-import { addPressFeedback, createColumn, createLabel, createRow, createTextButton } from './pill.js';
+import {
+    addPressFeedback, createColumn, createIcon, createLabel, createRow, createTextButton, setText,
+} from './pill.js';
 
 const center = { x_align: Clutter.ActorAlign.CENTER, y_align: Clutter.ActorAlign.CENTER, y_expand: true };
 
@@ -84,17 +87,52 @@ export function createShelf(apps, emit, preferences) {
     return { actor, update, cancel, removing: () => Boolean(selected) };
 }
 
-export function createDrop(apps) {
+export function createDrop(apps, web) {
     const actor = createRow('di-drop');
     const icon = new St.Bin({ y_align: Clutter.ActorAlign.CENTER });
-    const label = createLabel('di-title', { x_expand: true });
+    const text = createColumn('di-text', { y_align: Clutter.ActorAlign.CENTER, x_expand: true });
+    const title = createLabel('di-title');
+    const detail = createLabel('di-secondary');
+    text.add_child(title);
+    text.add_child(detail);
     actor.add_child(icon);
-    actor.add_child(label);
-    const update = ({ id, action }) => {
+    actor.add_child(text);
+
+    const describePin = ({ id, action }) => {
         const app = apps.resolve(id);
-        icon.child = appIcon(app, 32);
-        label.text = action === 'duplicate' ? 'Already pinned' :
-            action === 'full' ? 'Shelf full' : `Pin ${app?.get_name() ?? id}`;
+        return {
+            image: appIcon(app, 32),
+            name: action === 'duplicate' ? 'Already pinned' :
+                action === 'full' ? 'Shelf full' : `Pin ${app?.get_name() ?? id}`,
+            hint: '',
+            ellipsize: Pango.EllipsizeMode.END,
+        };
+    };
+    const describeWeb = ({ action, label }) => {
+        const browser = web.browserName();
+        return action === 'open' ? {
+            image: createIcon('globe', 'di-drop-icon'),
+            name: label,
+            hint: browser ? `Open in ${browser}` : 'Open link',
+            ellipsize: Pango.EllipsizeMode.START,
+        } : {
+            image: createIcon('search', 'di-drop-icon'),
+            name: label,
+            hint: browser ? `Search in ${browser}` : 'Search Google',
+            ellipsize: Pango.EllipsizeMode.END,
+        };
+    };
+    const update = face => {
+        const preview = web.preview();
+        if (face.kind === 'web' && !preview)
+            return;
+        const { image, name, hint, ellipsize } = face.kind === 'web' ? describeWeb(preview) : describePin(face);
+        icon.child = image;
+        title.clutter_text.ellipsize = ellipsize;
+        setText(title, name);
+        setText(detail, hint);
+        detail.visible = hint !== '';
+        actor.accessible_name = [name, hint].filter(Boolean).join(', ');
     };
     return { actor, update };
 }

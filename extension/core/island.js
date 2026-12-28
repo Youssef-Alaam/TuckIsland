@@ -585,7 +585,7 @@ function utilityView(state, countdown) {
 function computeFace(state, at) {
     const { media, open, passing } = state;
     if (state.drag)
-        return { tag: 'drop', id: state.drag.id, action: state.drag.action };
+        return { ...state.drag, tag: 'drop' };
     const countdown = countdownView(state.countdown, at);
     if (passing !== null)
         return passingFace(passing);

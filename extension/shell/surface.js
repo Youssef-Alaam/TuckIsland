@@ -27,7 +27,9 @@ const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2
 const LIST_KEY_STEP = 4;
 const FLOOR_HEIGHT = FACES.home[1];
 
-export function createSurface({ scope, apps, utility, clipboard, controls, notifications, now, emitGesture, preferences }) {
+export function createSurface({
+    scope, apps, web, audio, utility, clipboard, controls, notifications, now, emitGesture, preferences,
+}) {
     const own = new Scope();
     scope.defer(() => own.dispose());
     let mounted = true;
@@ -135,9 +137,9 @@ export function createSurface({ scope, apps, utility, clipboard, controls, notif
         todo: () => createTodoCard(emit, utility),
         clipboard: () => createClipboardCard(clipboard),
         settings: () => createSettingsCard(emit, utility, preferences),
-        compact: () => createCompact(apps),
+        compact: () => createCompact(apps, audio),
         feedback: () => createFeedback(emit),
-        drop: () => createDrop(apps),
+        drop: () => createDrop(apps, web),
     };
     const conceal = (actor, direction) => {
         actor.remove_all_transitions();
@@ -380,7 +382,7 @@ export function createSurface({ scope, apps, utility, clipboard, controls, notif
         wind: minutes => emit({ tag: 'wind', minutes }),
     });
     own.connect(root, 'scroll-event', (_actor, event) => scroll(event));
-    attachDropTarget({ root, background, apps, emit, scope: own, inside });
+    attachDropTarget({ root, background, apps, web, emit, scope: own, inside });
     own.defer(retire);
     return {
         render(nextFace, nextState) {

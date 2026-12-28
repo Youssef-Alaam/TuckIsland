@@ -52,5 +52,9 @@ else
   echo "Configured $UUID for auto-start on next login."
 fi
 
+if ! command -v parec >/dev/null 2>&1; then
+  echo "Warning: parec is missing, so the media wave stays still. Install it with: sudo dnf install pulseaudio-utils" >&2
+fi
+
 echo "Installed Dynamic Island to $DEST"
 echo "On Wayland, log out and log back in so GNOME Shell loads the updated extension code."

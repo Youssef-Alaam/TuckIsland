@@ -50,9 +50,6 @@ const FONT_STACKS = [
 ];
 const DISPLAY_SELECTOR = '.di-hero, .di-clock';
 const ICON_HEAD = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">';
-const WAVE_DRIVER = 'extension/shell/wave.js';
-const WAVE_LOOP = ['auto_reverse: true,', 'repeat_count: -1,'];
-const WAVE_GUARD = 'const next = playing && actor.mapped && settings.enable_animations;';
 const EMOJI_PATTERN = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{1F1E6}-\u{1F1FF}\u{2B00}-\u{2BFF}]/gu;
 
 function lineAt(text, index) {
@@ -519,14 +516,6 @@ function checkShellJs(file, text, violations) {
     }
 }
 
-function checkWaveDriver(file, text, violations) {
-    for (const required of [...WAVE_LOOP, WAVE_GUARD]) {
-        if (text.split(required).length !== 2)
-            violations.push(`${file}: the playing wave needs exactly one "${required}"`);
-    }
-    return WAVE_LOOP.reduce((rest, allowed) => rest.replace(allowed, ''), text);
-}
-
 function checkBoundary(file, text, violations) {
     const allowed = /^extension\/(?:extension\.js|sources\/session\.js|shell\/home\.js)$/;
     for (const { index, 0: call } of text.matchAll(/createSession|session\.(?:lock|suspend|powerOff|screenshot|openSettings)|activate(?:LockScreen|Suspend|PowerOff)/g)) {
@@ -546,7 +535,7 @@ for (const path of readdirSync(extension, { recursive: true }).sort()) {
     const check = path.endsWith('.css') ? checkCss : checkShellJs;
     const file = relative(ROOT, full);
     const text = readFileSync(full, 'utf8');
-    check(file, file === WAVE_DRIVER ? checkWaveDriver(file, text, violations) : text, violations);
+    check(file, text, violations);
     checkBoundary(file, text, violations);
     checked++;
 }

@@ -15,11 +15,11 @@ if [[ -z "${ISLAND_SUITE:-}" ]]; then
     return "$status"
   }
   PIDS=()
-  lane hidpi feed &
+  lane hidpi feed drop &
   PIDS+=("$!")
   lane shelf actions floors &
   PIDS+=("$!")
-  lane system exits pages &
+  lane system exits pages wave &
   PIDS+=("$!")
   lane activity media utility monitors &
   PIDS+=("$!")
@@ -32,6 +32,7 @@ fi
 
 SUITE="$ISLAND_SUITE"
 MONITORS="1920x1080"
+LIMIT=120
 case "$SUITE" in
   shelf)
     EXPECTED=(
@@ -41,7 +42,7 @@ case "$SUITE" in
     ;;
   activity)
     EXPECTED=(
-      02-compact-media 02d-wave-frame 02b-paused 02c-source-icon 03-compact-timer 04-split-media-timer
+      02b-paused 02c-source-icon 03-compact-timer 04-split-media-timer
       05-osd-volume 05b-microphone 05c-brightness
       06-status-power 07-status-bluetooth
       09b-timer-presets 10-timer-elapsed 11-notice
@@ -81,6 +82,13 @@ case "$SUITE" in
   exits)
     EXPECTED=()
     ;;
+  drop)
+    LIMIT=240
+    EXPECTED=(25-drop-url 25b-drop-search)
+    ;;
+  wave)
+    EXPECTED=(02-compact-media 02d-wave-frame)
+    ;;
   feed)
     EXPECTED=(
       23-calendar 23b-calendar-other-month
@@ -106,8 +114,12 @@ PREFIX="$SUITE-"
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/island-shot.XXXXXX")"
 SYSTEM_BUS_PID=""
 SESSION_PID=""
+AUDIO_PID=""
 
 cleanup() {
+  if [[ -n "$AUDIO_PID" ]]; then
+    kill -KILL -- "-$AUDIO_PID" 2>/dev/null || true
+  fi
   if [[ -n "$SESSION_PID" ]]; then
     kill -KILL -- "-$SESSION_PID" 2>/dev/null || true
   fi
@@ -144,6 +156,44 @@ glib-compile-schemas --strict "$EXTENSION_DIR/schemas"
 
 SYSTEM_BUS="unix:path=$WORK/system-bus"
 SYSTEM_BUS_PID="$(dbus-daemon --session --fork --nopidfile --address="$SYSTEM_BUS" --print-pid=1)"
+
+if [[ "$SUITE" == "drop" ]]; then
+  printf '%s\n' '#!/usr/bin/env bash' "{ printf '%s|' \"\$#\" \"\$@\"; echo; } >> \"$WORK/assets/opened\"" > "$WORK/assets/chrome"
+  chmod 700 "$WORK/assets/chrome"
+  printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Google Chrome' 'Icon=web-browser' \
+    "Exec=\"$WORK/assets/chrome\" %U" 'MimeType=x-scheme-handler/http;x-scheme-handler/https;' \
+    > "$WORK/data/applications/google-chrome.desktop"
+fi
+
+AUDIO_ENV=()
+if [[ "$SUITE" == "wave" ]]; then
+  AUDIO="$WORK/audio"
+  mkdir -p "$AUDIO"/{run,home,state} "$AUDIO"/config/{pipewire/pipewire.conf.d,wireplumber/wireplumber.conf.d}
+  chmod 700 "$AUDIO/run"
+  printf '%s\n' 'wireplumber.profiles = { main = {' \
+    'hardware.audio = disabled' 'hardware.bluetooth = disabled' 'hardware.video-capture = disabled' \
+    'support.reserve-device = disabled' 'support.logind = disabled' 'support.portal-permissionstore = disabled' \
+    '} }' > "$AUDIO/config/wireplumber/wireplumber.conf.d/50-off.conf"
+  printf '%s\n' 'context.objects = [' \
+    '{ factory = adapter args = { factory.name = support.null-audio-sink node.name = speakers media.class = Audio/Sink' \
+    'audio.position = [ FL FR ] priority.session = 1000 object.linger = true } }' \
+    '{ factory = adapter args = { factory.name = support.null-audio-sink node.name = fakemic media.class = Audio/Source/Virtual' \
+    'audio.position = [ MONO ] priority.session = 1000 object.linger = true } }' \
+    ']' > "$AUDIO/config/pipewire/pipewire.conf.d/50-sinks.conf"
+  env -i PATH="$PATH" HOME="$AUDIO/home" XDG_CONFIG_HOME="$AUDIO/config" XDG_STATE_HOME="$AUDIO/state" \
+    XDG_RUNTIME_DIR="$AUDIO/run" DBUS_SYSTEM_BUS_ADDRESS="$SYSTEM_BUS" GVFS_DISABLE_FUSE=1 \
+    timeout --kill-after=5 180 dbus-run-session -- bash -c \
+    'pipewire & sleep 0.5; wireplumber & sleep 1; pipewire-pulse & wait' >"$WORK/audio.log" 2>&1 &
+  AUDIO_PID=$!
+  for _ in {1..100}; do
+    if env -i PATH="$PATH" HOME="$AUDIO/home" XDG_RUNTIME_DIR="$AUDIO/run" \
+      pactl get-default-sink 2>/dev/null | grep -Fxq speakers; then
+      break
+    fi
+    sleep 0.1
+  done
+  AUDIO_ENV=(PIPEWIRE_RUNTIME_DIR="$AUDIO/run" PULSE_SERVER="unix:$AUDIO/run/pulse/native")
+fi
 
 RESULT="$WORK/result.json"
 LOG="$WORK/shell.log"
@@ -190,7 +240,8 @@ env -i \
   ISLAND_OUTPUT_DIR="$OUTPUT_DIR" \
   ISLAND_ASSET_DIR="$WORK/assets" \
   ISLAND_RESULT="$RESULT" \
-  timeout --kill-after=10 120 dbus-run-session -- bash -c "$SESSION" >"$LOG" 2>&1 &
+  "${AUDIO_ENV[@]}" \
+  timeout --kill-after=10 "$LIMIT" dbus-run-session -- bash -c "$SESSION" >"$LOG" 2>&1 &
 SESSION_PID=$!
 wait "$SESSION_PID" || STATUS=$?
 

@@ -1,8 +1,6 @@
 {
   "failures": [],
   "captured": [
-    "02-compact-media",
-    "02d-wave-frame",
     "02b-paused",
     "02c-source-icon",
     "03-compact-timer",

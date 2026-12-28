@@ -146,10 +146,10 @@ export function createArt(styleClass) {
     return { actor, update };
 }
 
-export function createCompact(apps) {
+export function createCompact(apps, audio) {
     const actor = createRow('di-compact');
     const art = createArt('di-art-compact');
-    const wave = createWave();
+    const wave = createWave(audio);
     const pause = createIcon('media-pause');
     const alarm = createIcon('timer');
     const time = createLabel('di-figure');
@@ -173,7 +173,7 @@ export function createCompact(apps) {
             setText(time, formatClockDuration(countdown.remainingMs));
         }
     };
-    return { actor, update };
+    return { actor, update, sleep: () => wave.update(false) };
 }
 
 export function createFeedback(emit) {

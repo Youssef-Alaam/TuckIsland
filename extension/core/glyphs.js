@@ -1,10 +1,10 @@
 export const GLYPHS = Object.freeze([
     'battery', 'battery-charging', 'battery-full', 'battery-half', 'battery-low',
     'bell', 'bluetooth', 'brightness', 'check', 'chevron-left', 'chevron-right', 'close',
-    'dark-style', 'dnd', 'keyboard-brightness', 'lock',
+    'dark-style', 'dnd', 'globe', 'keyboard-brightness', 'lock',
     'media-next', 'media-pause', 'media-play', 'media-prev',
     'mic', 'mic-muted', 'minus', 'music', 'night-light', 'plus', 'power', 'power-mode',
-    'screenshot', 'settings', 'sleep', 'timer',
+    'screenshot', 'search', 'settings', 'sleep', 'timer',
     'volume-high', 'volume-low', 'volume-medium', 'volume-muted', 'wifi', 'wifi-off',
 ]);
 

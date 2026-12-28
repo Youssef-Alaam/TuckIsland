@@ -35,6 +35,8 @@ Controls your computer does not support are hidden or dimmed. Power off opens GN
 
 **Apps** holds up to four shortcuts. Drag an app from the Dash or App Grid onto the highlighted island in Overview, or choose **Add apps**. Right-click a tile or press the Menu key to remove it.
 
+**Links and text** can be dragged from any window onto the island. A link opens in Chrome, and other text becomes a Google search there. The island shows the site or the search words before you let go. Press Escape or move away to cancel. Without Chrome it uses Chromium or your default browser. Only `http` and `https` links open. Files, images and text marked secret by a password manager do nothing.
+
 **Utility slot** shows one of three widgets. Choose it on the Settings page or in Preferences.
 
 - **Timer** has 5, 25 and 50 minute presets. Scroll up or down on the timer page to change a running timer by a minute per step. Quick Settings also has a focus timer control. Completion posts a critical notification even in fullscreen. A running timer stays reachable from its own pill when another widget is chosen.
@@ -49,7 +51,9 @@ The setting hides every other indicator, including GNOME's screen recording and 
 
 ## Activities
 
-MPRIS players provide artwork, playback controls and seeking when supported. The island shows volume, microphone and brightness levels, power changes and Bluetooth transitions. GNOME handles the native on-screen display while a card or panel menu is open and in fullscreen, except for a level whose slider the open card already shows.
+MPRIS players provide artwork, playback controls and seeking when supported. While media plays, three bars on the pill move with the bass, middle and treble of what your speakers play. The island listens to the speaker output only while the bars are visible. It never uses the microphone, does not trigger GNOME's microphone indicator and stores nothing. The bars follow all sound on the default output, not only the player.
+
+The island shows volume, microphone and brightness levels, power changes and Bluetooth transitions. GNOME handles the native on-screen display while a card or panel menu is open and in fullscreen, except for a level whose slider the open card already shows.
 
 ## Icons and fonts
 
@@ -62,6 +66,7 @@ Text uses the first installed font in this list: SF Pro Display, SF Pro Text, In
 - Fedora Linux 43 Workstation
 - GNOME Shell 49 on Wayland
 - `glib-compile-schemas` for schema compilation
+- `pulseaudio-utils` for the live wave. Without it the bars stay still
 - `node` and `gjs` for verification and tests
 
 ## Installation
@@ -76,7 +81,7 @@ On Wayland, log out and back in after installing or updating extension code so G
 
 ## Boot auto-start and resource use
 
-GNOME Shell loads Dynamic Island automatically at login. The installer sets `org.gnome.shell disable-user-extensions` to `false` and adds `dynamic-island@fedora.local` to `org.gnome.shell enabled-extensions` without removing your other enabled extensions. The extension has no idle timer. Activity events and visible time changes drive updates. The three bars on the pill repeat a wave while media plays, and stop when you pause, open a card or turn animations off.
+GNOME Shell loads Dynamic Island automatically at login. The installer sets `org.gnome.shell disable-user-extensions` to `false` and adds `dynamic-island@fedora.local` to `org.gnome.shell enabled-extensions` without removing your other enabled extensions. The extension has no idle timer. Activity events and visible time changes drive updates. While media plays, the wave runs one small recorder process on the speaker output. It stops when you pause, open a card, go fullscreen, lock the screen or turn animations off.
 
 ## Uninstallation
 
@@ -147,7 +152,7 @@ bash scripts/screenshot-prefs.sh
 
 The verification run checks for forbidden comments, runs the unslop style gate, executes the test suites under both `node` and `gjs -m`, captures headless GNOME Shell screenshots and Blur my Shell coexistence checks, and validates Fedora extension packaging. Pass `--skip-screenshots` to skip the headless GNOME Shell screenshot and coexistence runs while still running the static, test, and packaging gates.
 
-The graphical probes run in temporary homes with keyfile settings. `scripts/screenshot.sh` splits its work into independent sessions named `shelf`, `activity`, `media`, `pages`, `utility`, `actions`, `floors`, `system`, `exits`, `feed`, `monitors` and `hidpi`. Set `ISLAND_SUITE` to run one. They run in four parallel lanes, because six shells at once left some hung in the graphics driver. The Preferences probe opens the real GTK window from the island and drives it with virtual input.
+The graphical probes run in temporary homes with keyfile settings. `scripts/screenshot.sh` splits its work into independent sessions named `shelf`, `activity`, `media`, `pages`, `utility`, `actions`, `floors`, `system`, `exits`, `feed`, `drop`, `wave`, `monitors` and `hidpi`. Set `ISLAND_SUITE` to run one. They run in four parallel lanes, because six shells at once left some hung in the graphics driver. The `wave` suite also needs `pipewire`, `wireplumber`, `pipewire-pulse`, `pw-cat` and `pw-link`, and runs them on a private socket. The Preferences probe opens the real GTK window from the island and drives it with virtual input.
 
 ## D-Bus Control
 

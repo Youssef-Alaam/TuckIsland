@@ -21,9 +21,11 @@ import { createInitialState, step } from '../extension/core/island.js';
 import { editPins, inspectPin, normalizePins } from '../extension/core/pins.js';
 import { acceptsGesture, acceptsSignal } from '../extension/core/remote.js';
 import { createScrollAxis, verticalOwner } from '../extension/core/scrollAxis.js';
+import { createSpectrum } from '../extension/core/spectrum.js';
 import { sampleSpring } from '../extension/core/spring.js';
 import { editTodos, parseTodos } from '../extension/core/todos.js';
 import { MAX_CLIPS, MAX_NOTIFICATIONS, MAX_TODOS, PAGES, SPRINGS, TIMINGS, WIDGETS } from '../extension/core/tokens.js';
+import { MAX_DROP_BYTES, pickDropType, readDrop } from '../extension/core/urlDrop.js';
 import { Scope } from '../extension/shell/scope.js';
 import { countSubscriptions, createLive } from '../extension/sources/live.js';
 
@@ -836,7 +838,7 @@ function randomEvent(random, at) {
         { tag: 'floor', floor: pick([-1, 0, 1, 2]) },
         { tag: 'skip', seconds: pick([-10, 10]) },
         { tag: 'hold', active: random() < 0.5 },
-        { tag: 'drag', item: random() < 0.5 ? { id: 'a.desktop', action: 'add' } : null },
+        { tag: 'drag', item: pick([{ id: 'a.desktop', action: 'add' }, { kind: 'web', action: 'open' }, null]) },
         { tag: 'environment', fullscreen: random() < 0.25, menuOpen: random() < 0.25, overview: random() < 0.25 },
         { tag: 'demote' },
         { tag: 'toggle' },
@@ -1151,6 +1153,15 @@ test('failed grab demotes to hover or closes outside', () => {
     equal(d.face.tag, 'idle');
 });
 
+test('a web drop takes the front with its action and nothing the user dragged', () => {
+    const d = island().sense(notice()).touch({ tag: 'drag', item: { kind: 'web', action: 'open' } });
+    equal(d.face, { kind: 'web', action: 'open', tag: 'drop' });
+    d.touch({ tag: 'drag', item: { kind: 'web', action: 'search', tag: 'home' } });
+    equal([d.face.tag, d.face.action], ['drop', 'search']);
+    d.touch({ tag: 'drag', item: null, inside: true });
+    equal([d.face.tag, d.state.drag, d.state.suppressed], ['notice', null, true]);
+});
+
 test('drop owns the front and its release suppresses hover inside', () => {
     const d = island().sense(notice()).touch({ tag: 'drag', item: { id: 'a.desktop', action: 'add' } });
     equal(d.face.tag, 'drop');
@@ -1263,6 +1274,218 @@ test('scope frees a timeout that finishes on its own', () => {
     fire();
     scope.dispose();
     equal(removed, [7]);
+});
+
+const utf8 = text => new TextEncoder().encode(text);
+const utf16 = (text, prefix = []) => new Uint8Array([
+    ...prefix, ...[...text].flatMap(letter => [letter.charCodeAt(0) & 255, letter.charCodeAt(0) >> 8]),
+]);
+const google = query => `https://www.google.com/search?q=${query}`;
+
+test('drop types follow one order whatever order the source offers them in', () => {
+    const chosen = mimes => pickDropType(mimes)?.mime ?? null;
+    equal(chosen(['text/plain', 'text/x-moz-url', 'text/uri-list']), 'text/uri-list');
+    equal(chosen(['UTF8_STRING', 'text/plain; charset=utf-8', 'text/html', 'text/x-moz-url']), 'text/x-moz-url');
+    equal(chosen(['text/plain', 'Text/Plain; Charset=UTF-8']), 'Text/Plain; Charset=UTF-8');
+    equal(chosen(['STRING', 'UTF8_STRING']), 'UTF8_STRING');
+    equal(chosen(['image/png', 'text/html']), null);
+    equal(chosen(['application/x-moz-tabbrowser-tab']), null);
+    equal(chosen([]), null);
+});
+
+test('a password manager drag is never read', () => {
+    for (const hint of ['x-kde-passwordManagerHint', 'X-KDE-PASSWORDMANAGERHINT'])
+        equal(pickDropType(['text/uri-list', 'text/plain', hint]), null);
+});
+
+for (const [name, text, uri] of [
+    ['one link', 'https://example.com/a\r\n', 'https://example.com/a'],
+    ['comments and blank lines', '# saved\r\n\r\nhttps://example.com/a\r\nhttps://other.org\r\n', 'https://example.com/a'],
+    ['bare newlines', '#x\nhttp://example.com', 'http://example.com'],
+    ['a file', 'file:///home/someone/plan.pdf\r\n', null],
+    ['a file before a link', 'file:///tmp/a\r\nhttps://example.com\r\n', null],
+    ['a mail address', 'mailto:someone@example.com', null],
+    ['a script', 'javascript:alert(1)', null],
+    ['a name without a scheme', 'example.com', null],
+    ['only comments', '# nothing\r\n', null],
+    ['nothing', '', null],
+]) {
+    test(`a uri list with ${name} ${uri ? 'opens its first link' : 'opens nothing'}`, () => {
+        equal(readDrop('uris', utf8(text))?.uri ?? null, uri);
+    });
+}
+
+test('browser links decode as UTF-16LE from Firefox and UTF-8 from Chrome', () => {
+    const link = 'https://example.com/a/b?x=1#part';
+    for (const bytes of [
+        utf16(`${link}\nExample title`),
+        utf16(`${link}\nExample title`, [0xff, 0xfe]),
+        utf8(`${link}\nExample title`),
+        utf8(link),
+    ])
+        equal(readDrop('moz', bytes), { action: 'open', uri: link, label: 'example.com' });
+    equal(readDrop('moz', utf16('https://example.com/\u0645')).uri, 'https://example.com/\u0645');
+});
+
+test('broken or foreign browser links open nothing', () => {
+    const whole = utf16('https://example.com');
+    equal(readDrop('moz', whole.slice(0, -1)), null, 'odd UTF-16 length');
+    equal(readDrop('moz', utf8('javascript:alert(1)\nhttps://example.com')), null, 'title is not a link');
+    equal(readDrop('moz', utf8('\nhttps://example.com')), null, 'empty first line');
+    equal(readDrop('moz', new Uint8Array([0x68, 0xff, 0xff, 0x68])), null, 'invalid UTF-8');
+    equal(readDrop('moz', new Uint8Array(0)), null, 'no bytes');
+});
+
+for (const text of [
+    'about:config', 'blob:https://example.com/1', 'chrome://settings', 'chrome-extension://abc/x', 'data:text/html,hi',
+    'data: text', 'file:///etc/passwd', 'filesystem:https://example.com/x', 'javascript:alert(1)', ' JavaScript:alert(1)',
+    'java\u200bscript:alert(1)', 'java\u202escript: alert(1)', 'resource://gre/x', 'vbscript:x', 'view-source:https://example.com',
+    'mailto:someone@example.com', 'ssh://host/x', 'tel:+20100', 'magnet:?xt=urn:btih:abc', 'otpauth://totp/x?secret=ABC',
+    '/home/someone/secret.txt', '~/notes', '../notes', '\\\\server\\share', 'C:\\Users\\some one\\a.txt',
+]) {
+    test(`text ${JSON.stringify(text)} neither opens nor searches`, () => {
+        equal(readDrop('text', utf8(text)), null);
+    });
+}
+
+test('a link that carries credentials or hidden structure is refused, never searched', () => {
+    for (const text of [
+        'https://google.com@evil.example/', 'https://user:pass@example.com', 'someone@example.com',
+        'user:pass@example.com/path', 'https://example.com\\@evil.example', 'https://example.com/a\\b',
+        'https://example.com/a\tb', 'https://example.com/a\r\nb', 'https:example.com', 'https:///path',
+        'https://exa%6dple.com', 'https://example.com:99999999',
+    ])
+        equal(readDrop('text', utf8(text)), null, text);
+    for (const text of ['https://example.com/a\tb', 'https://exam\u200bple.com', 'https://example.com/\u202egnp'])
+        equal(readDrop('uris', utf8(text)), null, text);
+    equal(readDrop('text', utf8('https://example.com/@someone')).label, 'example.com');
+});
+
+test('links longer than 2048 characters are refused', () => {
+    const link = length => `https://example.com/${'a'.repeat(length - 20)}`;
+    equal(readDrop('text', utf8(link(2048))).uri.length, 2048);
+    for (const kind of ['uris', 'moz', 'text'])
+        equal(readDrop(kind, utf8(link(2049))), null, kind);
+});
+
+test('a preview names the host and nothing else', () => {
+    for (const [text, label] of [
+        ['HTTPS://Example.com/Private?token=abc#frag', 'example.com'],
+        ['http://www.example.com:8443/x', 'www.example.com'],
+        ['https://accounts.google.com.evil.example/login', 'accounts.google.com.evil.example'],
+        ['http://[::1]:3000/x', '[::1]'],
+        ['http://localhost:3000', 'localhost'],
+    ])
+        equal(readDrop('text', utf8(text)).label, label);
+    equal(readDrop('text', utf8('HTTPS://Example.com/A')).uri, 'HTTPS://Example.com/A');
+});
+
+test('bare domains open over https and file names are searched', () => {
+    for (const text of ['github.com/user/repo', 'www.example.com', 'example.com', 'example.co.uk', 'example.com:8443/x',
+        'www.main.py', 'main.py/docs', ' example.org\n'])
+        equal(readDrop('text', utf8(text)).uri, `https://${text.trim()}`);
+    for (const text of ['main.py', 'notes.md', 'index.html', 'package.json', 'foo.txt', 'lib.rs', 'System.out', 'node.js'])
+        equal(readDrop('text', utf8(text)), { action: 'search', uri: google(text), label: text });
+});
+
+test('plain text becomes one encoded search', () => {
+    for (const [text, query, label] of [
+        ['how tall is\r\n\teverest ', 'how%20tall%20is%20everest', 'how tall is everest'],
+        ['C++ & C# "x"', 'C%2B%2B%20%26%20C%23%20%22x%22', 'C++ & C# "x"'],
+        ['std::vector push', 'std%3A%3Avector%20push', 'std::vector push'],
+        ['TypeError: x is undefined', 'TypeError%3A%20x%20is%20undefined', 'TypeError: x is undefined'],
+        ['vector<int> size', 'vector%3Cint%3E%20size', 'vector<int> size'],
+        ['pass\u200bword\u202e tips', 'password%20tips', 'password tips'],
+        ['example.com is down', 'example.com%20is%20down', 'example.com is down'],
+    ])
+        equal(readDrop('text', utf8(text)), { action: 'search', uri: google(query), label });
+    for (const text of ['', ' \n\t ', '\u200b\u200b', '<b>Hello</b>', '<!DOCTYPE html><p>x', 'a <i>slanted</i> word'])
+        equal(readDrop('text', utf8(text)), null, text);
+});
+
+test('a search keeps 256 whole characters', () => {
+    const { uri, label } = readDrop('text', utf8('\u{1f600}'.repeat(300)));
+    equal([...label].length, 256);
+    equal(uri, google('%F0%9F%98%80'.repeat(256)));
+});
+
+test('a drop above the byte cap is refused whole', () => {
+    ok(readDrop('text', utf8('a'.repeat(MAX_DROP_BYTES))), 'the cap itself is allowed');
+    equal(MAX_DROP_BYTES, 65536);
+    for (const kind of ['uris', 'moz', 'text'])
+        equal(readDrop(kind, utf8(`https://example.com\n${'a'.repeat(MAX_DROP_BYTES)}`)), null, kind);
+});
+
+const RANGE = { low: 0.25, high: 1 };
+const samples = (seconds, wave) => {
+    const bytes = new Uint8Array(Math.round(seconds * 8000) * 2);
+    const view = new DataView(bytes.buffer);
+    for (let index = 0; index < bytes.length / 2; index++)
+        view.setInt16(index * 2, Math.round(Math.max(-1, Math.min(1, wave(index / 8000))) * 32767), true);
+    return bytes;
+};
+const tone = (hz, gain = 0.5) => at => gain * Math.sin(2 * Math.PI * hz * at);
+const beat = gain => at => {
+    const since = at % 0.5;
+    return gain * (0.6 * Math.exp(-since * 12) * Math.sin(2 * Math.PI * 60 * at) + 0.25 * Math.sin(2 * Math.PI * 660 * at) * (at % 1 < 0.5));
+};
+const play = (spectrum, bytes) => Array.from({ length: Math.floor(bytes.length / 512) },
+    (_, hop) => [...spectrum.push(bytes.subarray(hop * 512, (hop + 1) * 512))]);
+const travel = (levels, bar) => Math.max(...levels.map(level => level[bar])) - Math.min(...levels.map(level => level[bar]));
+
+test('each bar answers its own band', () => {
+    for (const [hz, bar] of [[80, 0], [700, 1], [3000, 2]]) {
+        const last = play(createSpectrum(RANGE), samples(1, tone(hz))).at(-1);
+        ok(last[bar] > 0.5, `${hz} Hz raises bar ${bar}: ${last}`);
+        ok(last.every((level, index) => index === bar || level < 0.35), `${hz} Hz leaves the others: ${last}`);
+    }
+});
+
+test('the wave follows a beat, loud or 30 dB quieter', () => {
+    for (const gain of [1, 10 ** (-30 / 20)]) {
+        const levels = play(createSpectrum(RANGE), samples(3, beat(gain))).slice(32);
+        ok(travel(levels, 0) > 0.3, `bass travels ${travel(levels, 0)} at gain ${gain}`);
+        ok(travel(levels, 1) > 0.3, `mid travels ${travel(levels, 1)} at gain ${gain}`);
+    }
+});
+
+test('silence rests every bar on the floor', () => {
+    const spectrum = createSpectrum(RANGE);
+    equal(play(spectrum, new Uint8Array(4096)).at(-1), [0.25, 0.25, 0.25]);
+    play(spectrum, samples(1, beat(1)));
+    equal(play(spectrum, new Uint8Array(16000 * 2)).at(-1), [0.25, 0.25, 0.25]);
+});
+
+test('audio chunks may split anywhere, even inside a sample', () => {
+    const bytes = samples(1, beat(0.8));
+    const whole = createSpectrum(RANGE);
+    const split = createSpectrum(RANGE);
+    const expected = [...whole.push(bytes)];
+    let actual = [];
+    for (let start = 0, size = 1; start < bytes.length; start += size, size = size % 700 + 37)
+        actual = [...split.push(bytes.subarray(start, start + size))];
+    equal(actual, expected);
+    equal([...split.push(new Uint8Array(0))], expected, 'an empty chunk changes nothing');
+});
+
+test('extreme samples stay finite and inside the range', () => {
+    const spectrum = createSpectrum(RANGE);
+    const square = new Uint8Array(32000);
+    for (let index = 0; index < square.length; index += 2)
+        square.set(index % 64 < 32 ? [0x00, 0x80] : [0xff, 0x7f], index);
+    const random = seededRandom(11);
+    const noise = Uint8Array.from({ length: 32000 }, () => Math.floor(random() * 256));
+    const floor = Uint8Array.from({ length: 16000 }, () => 0x80).map((_, index) => index % 2 ? 0x80 : 0x00);
+    for (const level of [square, noise, floor, new Uint8Array(64000)].flatMap(bytes => play(spectrum, bytes)))
+        ok(level.length === 3 && level.every(value => Number.isFinite(value) && value >= 0.25 && value <= 1), `${level}`);
+});
+
+test('a reset spectrum behaves like a new one', () => {
+    const bytes = samples(0.5, beat(0.1));
+    const used = createSpectrum(RANGE);
+    used.push(samples(1, tone(80, 1)).subarray(0, 9001));
+    used.reset();
+    equal(play(used, bytes), play(createSpectrum(RANGE), bytes));
 });
 
 test('format helpers', () => {

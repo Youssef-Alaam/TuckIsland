@@ -1,57 +1,56 @@
 import Clutter from 'gi://Clutter';
-import GObject from 'gi://GObject';
 import St from 'gi://St';
+
+import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { WAVE } from '../core/tokens.js';
 import { Scope } from './scope.js';
 
-const TRANSITION = 'wave';
-
-function oscillate(phaseMs) {
-    const interval = new Clutter.Interval({ value_type: GObject.TYPE_DOUBLE });
-    interval.set_initial(WAVE.low);
-    interval.set_final(WAVE.high);
-    const transition = new Clutter.PropertyTransition({
-        property_name: 'scale-y',
-        interval,
-        duration: WAVE.halfPeriodMs,
-        progress_mode: Clutter.AnimationMode.EASE_IN_OUT_SINE,
-        auto_reverse: true,
-        repeat_count: -1,
-    });
-    transition.advance(phaseMs);
-    return transition;
+function quantize(level) {
+    const stepped = WAVE.low + Math.round((level - WAVE.low) / WAVE.step) * WAVE.step;
+    return Math.max(WAVE.low, Math.min(WAVE.high, stepped));
 }
 
-export function createWave() {
+export function createWave(audio) {
     const actor = new St.BoxLayout({ style_class: 'di-bars', y_align: Clutter.ActorAlign.CENTER });
     const settings = St.Settings.get();
     const scope = new Scope();
-    const bars = WAVE.rest.map(scale => {
+    const shown = [...WAVE.rest];
+    const bars = shown.map(scale => {
         const bar = new St.Widget({ style_class: 'di-bar', scale_y: scale });
         bar.set_pivot_point(0.5, 0.5);
         actor.add_child(bar);
         return bar;
     });
     let playing = false;
-    let moving = false;
+    let release = null;
 
-    const sync = () => {
-        const next = playing && actor.mapped && settings.enable_animations;
-        if (next === moving)
+    const paint = levels => levels.forEach((level, index) => {
+        if (level === shown[index])
             return;
-        moving = next;
-        bars.forEach((bar, index) => {
-            if (moving) {
-                bar.add_transition(TRANSITION, oscillate(index * WAVE.phaseMs));
-            } else {
-                bar.remove_transition(TRANSITION);
-                bar.scale_y = WAVE.rest[index];
-            }
-        });
+        shown[index] = level;
+        bars[index].scale_y = level;
+    });
+    const sync = () => {
+        const listening = playing && actor.mapped && settings.enable_animations && !Main.sessionMode.isLocked;
+        if (listening === (release !== null))
+            return;
+        if (listening) {
+            release = audio.subscribe(() => paint(audio.read().map(quantize)));
+        } else {
+            release();
+            release = null;
+            paint(WAVE.rest);
+        }
     };
     actor.connect('notify::mapped', sync);
     scope.connect(settings, 'notify::enable-animations', sync);
+    scope.connect(Main.sessionMode, 'updated', sync);
+    scope.defer(() => {
+        release?.();
+        release = null;
+        playing = false;
+    });
     actor.connect('destroy', () => scope.dispose());
 
     const update = isPlaying => {

@@ -22,7 +22,11 @@
 
 **Mirror** is a control that reads and drives a GNOME Quick Settings item instead of talking to its service. A mirror whose item is missing is dimmed and reads Unavailable.
 
-**Live source** follows changes in the system for a view. A view subscribes when it **wakes** and releases when it **sleeps**. A closed island has no live subscriptions.
+**Live source** follows changes in the system for a view. A view subscribes when it **wakes** and releases when it **sleeps**. A closed island has no live subscriptions, except one to the speaker sound while the pill shows the wave.
+
+**Wave** is the three bars on the pill while media plays: bass, middle and treble of what the speakers play. It **rests** at fixed heights when nothing can be measured.
+
+**Web drop** is a link or text dragged from another window onto the island. A link **opens** in the browser. Other text becomes a **search**. An app drop pins an app instead.
 
 **Vacated band** is the strip under the card that the Action Panel covered before it shrank. A pointer resting there keeps the card open for 800 ms, although the strip no longer belongs to the island.
 

@@ -13,7 +13,9 @@ import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 import { createControlSuites } from './control-probe.js';
+import { createDropSuite } from './drop-probe.js';
 import { stubBrightness, stubSink } from './probe-fixtures.js';
+import { createWaveSuite } from './wave-probe.js';
 
 const UUID = 'dynamic-island@fedora.local';
 const OUTPUT_DIR = GLib.getenv('ISLAND_OUTPUT_DIR');
@@ -232,84 +234,30 @@ async function reset() {
     checkAsleep('reset');
 }
 
-function activeWaves() {
-    return findAll(islandRoot(), actor => actor.get_transition('wave')?.is_playing()).length;
-}
-
-async function checkWave(artPath) {
-    const bars = findAll(islandRoot(), actor => hasClass(actor, 'di-bar'));
-    const scales = () => bars.map(bar => bar.scale_y);
-    const resting = () => scales().join() === '0.5,1,0.75';
-    const reach = async wanted => {
-        for (let waited = 0; waited < 3000 && !wanted(bars[0].scale_y); waited += 4)
-            await Scripting.sleep(4);
-    };
-    check(bars.length === 3 && bars.every(bar => box(bar).width === 2), 'the wave is not three 2px bars');
-    check(activeWaves() === 3, `playing: ${activeWaves()} bars are moving`);
-    const samples = [];
-    for (let index = 0; index < 40; index++) {
-        samples.push(scales());
-        await Scripting.sleep(25);
-    }
-    const spans = bars.map((_bar, index) => {
-        const values = samples.map(sample => sample[index]);
-        return Math.max(...values) - Math.min(...values);
-    });
-    check(spans.every(span => span > 0.6), `playing: bars moved by ${spans}`);
-    check(samples.some(sample => Math.abs(sample[0] - sample[1]) > 0.3), 'playing: bars move in step');
-    note(`wave spans ${spans.map(span => span.toFixed(2))} over ${samples.length} samples`);
-
-    const frames = [];
-    for (const [name, wanted] of [
-        ['02-compact-media', scale => scale > 0.95],
-        ['02d-wave-frame', scale => scale < 0.3],
-    ]) {
-        await reach(wanted);
-        await capture(name, PILL_CROP);
-        const [, bytes] = GLib.file_get_contents(GLib.build_filenamev([OUTPUT_DIR, `${name}.png`]));
-        frames.push(GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA256, new GLib.Bytes(bytes)));
-    }
-    check(frames[0] !== frames[1], 'the two wave frames are identical');
-
-    const settings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
-    settings.set_boolean('enable-animations', false);
-    await settle(300);
-    check(activeWaves() === 0 && resting() && bars[0].mapped, `reduced motion: bars at ${scales()}`);
-    settings.set_boolean('enable-animations', true);
-    await settle(300);
-    check(activeWaves() === 3, 'the wave did not return with animations');
-
-    const halts = {
-        paused: () => sense({ tag: 'media', media: mediaFixture(artPath, { playing: false }) }),
-        expanded: () => touch({ tag: 'open', kind: 'media' }),
-        idle: () => sense({ tag: 'media', media: null }),
-    };
-    for (const [name, halt] of Object.entries(halts)) {
-        const timelines = bars.map(bar => bar.get_transition('wave'));
-        halt();
-        check(timelines.every(timeline => !timeline.is_playing()) && activeWaves() === 0 && resting(),
-            `${name}: ${activeWaves()} bars are still moving at ${scales()}`);
-        await settle();
-        check(activeWaves() === 0 && resting(), `${name}: the wave came back`);
-        touch({ tag: 'close' });
-        sense({ tag: 'media', media: mediaFixture(artPath) });
-        await settle();
-        check(activeWaves() === 3, `after ${name}: ${activeWaves()} bars are moving`);
-    }
-
-    const timelines = bars.map(bar => bar.get_transition('wave'));
-    await toggleExtension(false);
-    check(timelines.every(timeline => !timeline.is_playing()), 'disabling left the wave running');
-    await toggleExtension(true);
-}
-
 function checkAsleep(name) {
     const face = controller().getFace();
     const compact = ['compact-media', 'split'].includes(face.base ?? face.tag);
-    const wanted = compact && state().media?.playing ? 3 : 0;
-    check(activeWaves() === wanted, `${name}: ${activeWaves()} wave timelines on ${face.tag}, expected ${wanted}`);
+    const listening = compact && state().media?.playing && islandRoot().mapped && St.Settings.get().enable_animations;
     const live = controller().subscriptions();
-    check(live === 0, `${name}: ${live} live subscriptions while closed`);
+    check(live === (listening ? 1 : 0), `${name}: ${live} live subscriptions on ${face.tag}`);
+    const animated = findAll(islandRoot(), actor => hasClass(actor, 'di-bar') &&
+        (actor.get_transition('wave') || actor.get_transition('scale-y')));
+    check(animated.length === 0, `${name}: ${animated.length} bars run a transition`);
+}
+
+async function checkSilentServer() {
+    const bars = findAll(islandRoot(), actor => hasClass(actor, 'di-bar'));
+    const stands = () => bars.map(bar => bar.scale_y.toFixed(2)).join() === '0.49,1.00,0.77' ||
+        bars.map(bar => bar.scale_y).join() === '0.5,1,0.75';
+    for (let waited = 0; waited < 9000; waited += 500) {
+        check(stands(), `no sound server: bars at ${bars.map(bar => bar.scale_y)}`);
+        await Scripting.sleep(500);
+    }
+    const pid = GLib.file_read_link('/proc/self');
+    const [, children] = GLib.file_get_contents(`/proc/${pid}/task/${pid}/children`);
+    const names = new TextDecoder().decode(children).trim().split(' ').filter(Boolean)
+        .map(child => new TextDecoder().decode(GLib.file_get_contents(`/proc/${child}/comm`)[1]).trim());
+    check(!names.includes('parec'), `no sound server: still retrying with ${names}`);
 }
 
 function createInput() {
@@ -1016,10 +964,11 @@ async function captureActivity(input, artPath) {
 
     await settle();
     assertActive('compact media', 'compact-media');
-    await checkWave(artPath);
+    checkAsleep('compact media');
+    await checkSilentServer();
     sense({ tag: 'media', media: mediaFixture(artPath, { playing: false }) });
     await shoot('02b-paused', 'compact-media');
-    check(activeWaves() === 0, 'paused: the wave is running');
+    checkAsleep('paused');
     sense({ tag: 'media', media: mediaFixture(artPath, { artUrl: null }) });
     await shoot('02c-source-icon', 'compact-media');
     check(mappedByClass('di-art-fallback')?.gicon, 'no source icon fallback');
@@ -1123,6 +1072,11 @@ async function scenario() {
     await input.move(...away);
     assertActive('01-idle', 'idle');
     check(!controller().hasWake(), 'idle wake');
+    const kit = {
+        input, artPath, away, check, note, controller, state, tag, box, centerOf, settle, shoot, capture, cardCrop,
+        hoverPage, reset, sense, touch, mediaFixture, findAll, hasClass, islandRoot, mappedByClass, mappedByName,
+        checkAsleep, toggleExtension, runCli, assertActive,
+    };
     const suites = {
         async shelf() {
             check(Main.ctrlAltTabManager._items.some(item => item.root === islandRoot()), 'focus group missing');
@@ -1146,11 +1100,9 @@ async function scenario() {
         },
         utility: () => checkUtility(input),
         monitors: checkSecondPrimary,
-        ...createControlSuites({
-            input, artPath, away, check, note, controller, state, tag, box, centerOf, settle, shoot, capture, cardCrop,
-            hoverPage, reset, sense, touch, mediaFixture, findAll, hasClass, islandRoot, mappedByClass, mappedByName,
-            checkAsleep, toggleExtension, runCli,
-        }),
+        ...createControlSuites(kit),
+        ...createDropSuite(kit),
+        ...createWaveSuite(kit),
     };
     if (['media', 'pages'].includes(suite))
         stubSink(0.6);

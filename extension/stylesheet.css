@@ -35,6 +35,10 @@
     icon-size: 18px;
 }
 
+.di-drop-icon {
+    icon-size: 28px;
+}
+
 .di-art-compact .di-art-fallback {
     icon-size: 16px;
 }

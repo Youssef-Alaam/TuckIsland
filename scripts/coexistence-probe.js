@@ -99,8 +99,9 @@ function blurSurface() {
     return descendants(Main.layoutManager.panelBox).find(actor => actor.name === 'bms-panel-blurred-widget');
 }
 
-function activeWaves() {
-    return descendants(islandRoot()).filter(actor => actor.get_transition('wave')?.is_playing()).length;
+function animatedBars() {
+    return descendants(islandRoot()).filter(actor => actor instanceof St.Widget && actor.has_style_class_name('di-bar') &&
+        (actor.get_transition('wave') || actor.get_transition('scale-y'))).length;
 }
 
 function box(actor) {
@@ -387,7 +388,8 @@ async function checkRendering() {
     checkIsland('split pill', 'split');
     for (const name of ['di-bars', 'di-figure'])
         check(byStyleClass(islandRoot(), name)?.mapped, `split pill: ${name} is missing`);
-    check(activeWaves() === 3, `split pill: ${activeWaves()} bars are moving`);
+    check(controller().subscriptions() === 1, `split pill: ${controller().subscriptions()} live subscriptions`);
+    check(animatedBars() === 0, `split pill: ${animatedBars()} bars run a transition`);
 
     touch({ tag: 'open', kind: 'media' });
     await settle();
@@ -409,7 +411,7 @@ async function checkRendering() {
     touch({ tag: 'close' });
     await settle();
     checkIsland('closed card', 'split');
-    check(controller().subscriptions() === 0, 'closing left live subscriptions');
+    check(controller().subscriptions() === 1, `closing left ${controller().subscriptions()} live subscriptions`);
 }
 
 const findClient = () => global.get_window_actors()
@@ -432,7 +434,7 @@ function checkCovered(name) {
     check(controller().getState().open === null, `${name}: card is still open`);
     check(Main.modalCount === 0, `${name}: modal count is ${Main.modalCount}`);
     check(!bannersBlocked(), `${name}: banners are still blocked`);
-    check(activeWaves() === 0, `${name}: the playing wave is still running`);
+    check(controller().subscriptions() === 0, `${name}: the playing wave is still listening`);
 }
 
 async function checkFullscreen(press) {

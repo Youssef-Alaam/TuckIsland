@@ -10,6 +10,7 @@ import { Scope } from './shell/scope.js';
 import { createSurface } from './shell/surface.js';
 import { attachTopBar } from './shell/topBar.js';
 import { createApps } from './sources/apps.js';
+import { createAudio } from './sources/audio.js';
 import { createClipboard } from './sources/clipboard.js';
 import { createDesk } from './sources/desk.js';
 import { createLayouts } from './sources/layouts.js';
@@ -19,6 +20,7 @@ import { createSession } from './sources/session.js';
 import { createSliders } from './sources/sliders.js';
 import { createToggles } from './sources/toggles.js';
 import { createUtility } from './sources/utility.js';
+import { createWeb } from './sources/web.js';
 
 const US_PER_MS = 1000;
 const MS_PER_SECOND = 1000;
@@ -100,6 +102,8 @@ export default class DynamicIslandExtension extends Extension {
         };
         const surface = createSurface({
             apps,
+            web: createWeb(Shell.AppSystem.get_default(), scope),
+            audio: createAudio(),
             utility,
             clipboard,
             controls,

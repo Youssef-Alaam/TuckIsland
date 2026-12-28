@@ -40,8 +40,7 @@ export const WAVE = Object.freeze({
     rest: Object.freeze([0.5, 1, 0.75]),
     low: 0.25,
     high: 1,
-    halfPeriodMs: 480,
-    phaseMs: 160,
+    step: 0.04,
 });
 
 export const TIMINGS = Object.freeze({
