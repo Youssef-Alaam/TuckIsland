@@ -1,5 +1,6 @@
 import { percentOf } from './format.js';
-import { TIMINGS } from './tokens.js';
+import { normalizePins } from './pins.js';
+import { PAGES, TIMINGS, WIDGETS } from './tokens.js';
 
 const RANKS = Object.freeze({ status: 0, notice: 1, elapsed: 2, level: 3 });
 const WAITING_KINDS = new Set(['notice', 'elapsed']);
@@ -20,7 +21,22 @@ export function createInitialState() {
         mediaPausedAt: null,
         expiredMediaId: null,
         countdown: null,
-        unread: false,
+        pinnedApps: [],
+        utility: WIDGETS[0],
+        visiting: null,
+        todos: [],
+        clips: [],
+        pinned: false,
+        hovered: false,
+        suppressed: false,
+        openAt: null,
+        closeAt: null,
+        guardUntil: null,
+        side: null,
+        drag: null,
+        overview: false,
+        fullscreen: false,
+        menuOpen: false,
         open: null,
         held: false,
         passing: null,
@@ -53,9 +69,11 @@ function remainingDwell(passing, at) {
 }
 
 function present(state, passing, at) {
-    const holds = state.held && canWait(passing);
+    const holds = state.hovered && !blocked(state) && canWait(passing);
     return {
         ...state,
+        held: holds,
+        openAt: null,
         passing: { ...passing, until: holds ? null : at + passing.remainingMs },
     };
 }
@@ -94,10 +112,6 @@ function replacesFront(front, incoming) {
         (incoming.kind !== 'notice' || front.item.id === incoming.item.id);
 }
 
-function cardBlocks(state, incoming) {
-    return state.open !== null && incoming.kind !== 'elapsed';
-}
-
 function outranksFront(state, incoming) {
     if (isHeld(state) && incoming.kind !== 'level')
         return false;
@@ -105,7 +119,7 @@ function outranksFront(state, incoming) {
 }
 
 function admit(state, incoming, at) {
-    if (cardBlocks(state, incoming))
+    if (state.open !== null)
         return canWait(incoming) ? enqueue(state, incoming) : state;
     if (state.passing === null || replacesFront(state.passing, incoming))
         return present(state, incoming, at);
@@ -115,12 +129,9 @@ function admit(state, incoming, at) {
 }
 
 function promoteQueue(state, at) {
-    if (state.passing !== null)
+    if (state.passing !== null || state.open !== null || state.queue.length === 0)
         return state;
-    const eligible = state.queue.filter(waiting => !cardBlocks(state, waiting));
-    if (eligible.length === 0)
-        return state;
-    const next = eligible.reduce((best, waiting) => waiting.rank > best.rank ? waiting : best);
+    const next = state.queue.reduce((best, waiting) => waiting.rank > best.rank ? waiting : best);
     return present({ ...state, queue: state.queue.filter(waiting => waiting !== next) }, next, at);
 }
 
@@ -135,11 +146,7 @@ function countdownRemaining(countdown, at) {
 function finishCountdown(state, at) {
     if (state.countdown === null || countdownRemaining(state.countdown, at) > 0)
         return still(state);
-    const finished = {
-        ...state,
-        countdown: null,
-        open: state.open === 'countdown' ? null : state.open,
-    };
+    const finished = { ...state, ...(state.open ? closed(state) : {}), countdown: null };
     return {
         state: admit(finished, createPassing('elapsed', ELAPSED_ITEM), at),
         commands: [{ to: 'timer', action: 'complete' }, persist(null)],
@@ -164,16 +171,41 @@ function expireMedia(state, at) {
     return { ...state, media: null, mediaPausedAt: null, expiredMediaId: state.media.id };
 }
 
-function releaseHoldAtRest(state) {
-    const atRest = state.passing === null && state.open === null &&
-        state.media === null && state.countdown === null;
-    return atRest && state.held ? { ...state, held: false } : state;
+function blocked(state) {
+    return state.overview || state.fullscreen || state.menuOpen || Boolean(state.drag);
+}
+
+function closed(state) {
+    return {
+        open: null, visiting: null, pinned: false, held: false, openAt: null, closeAt: null,
+        guardUntil: null, suppressed: state.hovered,
+    };
+}
+
+function openPreferred(state, side, at, pinned) {
+    if (state.media && (!state.countdown || side !== 'right'))
+        return openCard(state, 'media', at, pinned);
+    if (state.countdown)
+        return openCard(state, 'utility', at, pinned, 'timer');
+    return openCard(state, 'clock', at, pinned);
+}
+
+function canPreview(state) {
+    return state.hovered && !state.suppressed && !blocked(state) && !state.open && !state.passing;
 }
 
 function settle(state, at) {
     const finished = finishCountdown(expirePassing(state, at), at);
-    const promoted = promoteQueue(expireMedia(finished.state, at), at);
-    return { state: releaseHoldAtRest(promoted), commands: finished.commands };
+    let next = promoteQueue(expireMedia(finished.state, at), at);
+    if (next.held && !next.passing && next.open !== 'media')
+        next = { ...next, held: false };
+    if (next.closeAt !== null && next.closeAt <= at)
+        next = { ...next, ...closed(next) };
+    if (next.openAt !== null && !canPreview(next))
+        next = { ...next, openAt: null };
+    if (next.openAt !== null && next.openAt <= at)
+        next = openPreferred(next, next.side, at, false);
+    return { state: next, commands: finished.commands };
 }
 
 function normalizeMedia(media, at) {
@@ -194,7 +226,9 @@ function senseMedia(state, media, at) {
             media: null,
             mediaPausedAt: null,
             expiredMediaId: null,
-            open: state.open === 'media' ? null : state.open,
+            held: isHeld(state),
+            closeAt: state.open && !state.pinned && !state.hovered
+                ? state.closeAt ?? at + TIMINGS.hoverCloseGraceMs : null,
         };
     }
     const next = normalizeMedia(media, at);
@@ -227,8 +261,14 @@ function sense(state, signal, at) {
         return senseMedia(state, signal.media, at);
     case 'countdown':
         return { ...state, countdown: signal.countdown ?? null };
-    case 'unread':
-        return { ...state, unread: Boolean(signal.unread) };
+    case 'pins':
+        return { ...state, pinnedApps: normalizePins(signal.ids) };
+    case 'utility':
+        return WIDGETS.includes(signal.widget) ? { ...state, utility: signal.widget } : state;
+    case 'todos':
+        return { ...state, todos: signal.items };
+    case 'clips':
+        return { ...state, clips: signal.ids };
     case 'level':
     case 'status':
     case 'notice':
@@ -240,65 +280,59 @@ function sense(state, signal, at) {
     }
 }
 
-function openCard(state, kind, at) {
-    if (kind !== 'countdown' && (kind !== 'media' || state.media === null))
+function openCard(state, page, at, pinned = true, visiting = null) {
+    if (blocked(state) || !PAGES.includes(page))
         return state;
-    const cleared = state.passing?.kind === 'notice'
-        ? suspendPassing(state, at)
-        : { ...state, passing: null };
-    return { ...cleared, open: kind };
+    return {
+        ...suspendPassing(state, at), open: page, visiting, pinned, held: false, openAt: null,
+        closeAt: pinned || state.hovered ? null : at + TIMINGS.hoverCloseGraceMs,
+        guardUntil: pinned || state.open ? null : at + TIMINGS.clickGuardMs,
+    };
+}
+
+function turnPage(state, direction, at) {
+    if (state.open === null)
+        return state;
+    const index = PAGES.indexOf(state.open) + Math.sign(direction);
+    return PAGES[index] && PAGES[index] !== state.open
+        ? openCard(state, PAGES[index], at, state.pinned)
+        : state;
 }
 
 function closeCard(state) {
-    return state.open === null ? { ...state, passing: null } : { ...state, open: null };
+    return { ...state, ...closed(state), passing: null };
 }
 
-function dismiss(state) {
-    return state.passing === null ? { ...state, open: null } : { ...state, passing: null };
-}
-
-function toggleCard(state, at) {
-    if (state.open !== null)
-        return { ...state, open: null };
-    return openCard(state, state.media?.playing ? 'media' : 'countdown', at);
-}
-
-function press(state, target, at) {
-    switch (target) {
-    case 'lead':
-        return still(openCard(state, 'media', at));
-    case 'trail': {
-        const mediaOnly = state.countdown === null && state.media !== null;
-        return still(openCard(state, mediaOnly ? 'media' : 'countdown', at));
+function enter(state, gesture, at) {
+    const next = { ...state, hovered: true, closeAt: null, side: gesture.side };
+    if (blocked(next) || gesture.buttons || next.suppressed)
+        return { ...next, suppressed: true, openAt: null };
+    if (next.passing && canWait(next.passing)) {
+        const remainingMs = remainingDwell(next.passing, at);
+        return { ...next, held: true, passing: { ...next.passing, remainingMs, until: null } };
     }
-    case 'clock':
-        return {
-            state: { ...state, open: null },
-            commands: [{ to: 'calendar', action: 'toggle' }],
-        };
-    case 'backdrop':
-    case 'close':
-        return still(closeCard(state));
-    default:
-        return still(state);
+    if (!canPreview(next))
+        return next;
+    return { ...next, openAt: next.openAt ?? at + TIMINGS.hoverOpenMs };
+}
+
+function leave(state, at) {
+    const next = { ...state, hovered: false, suppressed: false, openAt: null };
+    if (isHeld(state)) {
+        const remainingMs = Math.max(state.passing.remainingMs, TIMINGS.hoverCloseGraceMs);
+        return present(next, { ...state.passing, remainingMs }, at);
     }
+    if (!state.open || state.pinned || state.held)
+        return next;
+    return { ...next, closeAt: state.closeAt ?? at + TIMINGS.hoverCloseGraceMs };
 }
 
-function hold(state, at) {
-    if (state.held)
-        return state;
-    const held = { ...state, held: true };
-    if (!isHeld(held))
-        return held;
-    const remainingMs = remainingDwell(state.passing, at);
-    return { ...held, passing: { ...state.passing, remainingMs, until: null } };
-}
-
-function release(state, at) {
-    if (!isHeld(state))
-        return { ...state, held: false };
-    const remainingMs = Math.max(state.passing.remainingMs, TIMINGS.hoverCloseGraceMs);
-    return present({ ...state, held: false }, { ...state.passing, remainingMs }, at);
+function resetInteraction(state, gesture, at) {
+    const next = { ...state, ...closed(state), hovered: gesture.inside ?? state.hovered };
+    next.suppressed = next.hovered;
+    if (isHeld(state))
+        next.passing = { ...state.passing, until: at + state.passing.remainingMs };
+    return next;
 }
 
 function commandMedia(state, action) {
@@ -371,20 +405,42 @@ function controlTimer(state, { action, minutes }, at) {
 
 function touch(state, gesture, at) {
     switch (gesture.tag) {
+    case 'environment': {
+        const { overview, fullscreen, menuOpen } = gesture;
+        return still({ ...resetInteraction(state, gesture, at), overview, fullscreen, menuOpen });
+    }
+    case 'drag':
+        return still({ ...resetInteraction(state, gesture, at), drag: gesture.item ?? null });
     case 'press':
-        return press(state, gesture.target, at);
+        if (gesture.target === 'calendar')
+            return { state: closeCard(state), commands: [{ to: 'calendar', action: 'toggle' }] };
+        if (gesture.target === 'backdrop' || gesture.target === 'close')
+            return still(closeCard(state));
+        return still(state.open
+            ? openCard(state, state.open, at, true, state.visiting)
+            : openPreferred(state, gesture.side ?? state.side, at, true));
     case 'open':
         return still(openCard(state, gesture.kind, at));
+    case 'swipe':
+        return still(turnPage(state, gesture.step, at));
     case 'toggle':
-        return still(toggleCard(state, at));
+        return still(state.open ? closeCard(state) : openPreferred(state, null, at, true));
+    case 'demote':
+        return still(state.hovered ? { ...state, pinned: false } : closeCard(state));
     case 'close':
         return still(closeCard(state));
     case 'dismiss':
-        return still(dismiss(state));
+        return still(state.passing ? { ...state, held: false, passing: null, suppressed: state.hovered }
+            : closeCard(state));
     case 'enter':
-        return still(hold(state, at));
+        return still(enter(state, gesture, at));
     case 'leave':
-        return still(release(state, at));
+        return still(leave(state, at));
+    case 'scrub':
+        if (state.open !== 'media' || state.passing)
+            return still(state);
+        return still({ ...state, held: gesture.active,
+            closeAt: gesture.active || state.pinned || state.hovered ? null : at + TIMINGS.hoverCloseGraceMs });
     case 'media':
         return commandMedia(state, gesture.action);
     case 'seek':
@@ -442,40 +498,54 @@ function passingFace({ kind, item }) {
     }
 }
 
+function cardFace(state, countdown, at) {
+    const { media, open } = state;
+    switch (open) {
+    case 'apps':
+        return { tag: open, ids: state.pinnedApps };
+    case 'clock':
+        return { tag: open, minute: at - at % MS_PER_MINUTE };
+    case 'media':
+        return {
+            tag: open,
+            media,
+            positionUs: media ? mediaPosition(media, at) : 0,
+            lengthUs: media?.lengthUs ?? 0,
+        };
+    case 'settings':
+        return { tag: open, widget: state.utility };
+    default:
+        return { tag: open, ...utilityView(state, countdown) };
+    }
+}
+
+function utilityView(state, countdown) {
+    const widget = state.visiting ?? state.utility;
+    if (widget === 'todo')
+        return { widget, items: state.todos };
+    if (widget === 'clipboard')
+        return { widget, ids: state.clips };
+    return { widget, remainingMs: countdown?.remainingMs ?? 0, running: countdown?.running ?? false };
+}
+
 function computeFace(state, at) {
-    const { media, open, passing, unread } = state;
+    const { media, open, passing } = state;
+    if (state.drag)
+        return { tag: 'drop', id: state.drag.id, action: state.drag.action };
     const countdown = countdownView(state.countdown, at);
     if (passing !== null)
         return passingFace(passing);
-    if (open === 'media') {
-        return {
-            tag: 'media',
-            media,
-            countdown,
-            positionUs: mediaPosition(media, at),
-            lengthUs: media.lengthUs,
-        };
-    }
-    if (open === 'countdown') {
-        return {
-            tag: 'countdown',
-            remainingMs: countdown?.remainingMs ?? 0,
-            running: countdown?.running ?? false,
-            media,
-        };
-    }
-    if (media === null && countdown === null)
-        return { tag: 'rest' };
-    return {
-        tag: 'compact',
-        lead: media === null ? null : { ...media, tag: 'media' },
-        trail: countdown,
-        unread,
-    };
+    if (open !== null)
+        return cardFace(state, countdown, at);
+    const base = media ? (countdown ? 'split' : 'compact-media') : (countdown ? 'compact-timer' : 'idle');
+    if (canPreview(state))
+        return { tag: 'peek', base, media, countdown };
+    return base === 'idle' ? { tag: base } : { tag: base, media, countdown };
 }
 
 function countdownTickAt(state, face, at) {
-    if (state.countdown?.tag !== 'running' || !['compact', 'countdown', 'media'].includes(face.tag))
+    if (state.fullscreen || state.countdown?.tag !== 'running' ||
+        !(face.countdown || face.widget === 'timer' && face.tag === 'utility'))
         return null;
     const remainingMs = countdownRemaining(state.countdown, at);
     const nextSecond = Math.ceil(remainingMs / MS_PER_SECOND) - 1;
@@ -483,7 +553,7 @@ function countdownTickAt(state, face, at) {
 }
 
 function mediaTickAt(face, at) {
-    if (face.tag !== 'media' || !face.media.playing || face.media.rate <= 0)
+    if (face.tag !== 'media' || !face.media?.playing || face.media.rate <= 0)
         return null;
     if (face.positionUs >= face.lengthUs)
         return null;
@@ -498,7 +568,10 @@ function computeWakeAt(state, face, at) {
         mediaExpiresAt(state),
         state.countdown?.tag === 'running' ? state.countdown.endsAt : null,
         countdownTickAt(state, face, at),
-        mediaTickAt(face, at),
+        state.fullscreen ? null : mediaTickAt(face, at),
+        face.tag === 'clock' ? face.minute + MS_PER_MINUTE : null,
+        state.openAt,
+        state.closeAt,
     ].filter(candidate => candidate !== null);
     return candidates.length === 0 ? null : Math.min(...candidates);
 }

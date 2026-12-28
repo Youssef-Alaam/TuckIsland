@@ -1,138 +1,49 @@
-# DynamicIsland Architecture (Fedora 43 / GNOME Shell 49)
+# DynamicIsland v2 architecture
 
-Synthesized by Gemini Neon from the three-model council debate across Claude Opus 5.6, Claude Sonnet 5.6, and DeepSeek V4.1 Flash.
+DynamicIsland runs in GNOME Shell 49 on Fedora 43. The extension composes a pure JavaScript reducer, native Shell actors and desktop adapters. Preferences runs in a separate GTK process. Both processes use the same pin rules and GSettings store.
 
-## Platform Decision
+## Event flow
 
-Native GNOME Shell 49 ESM extension targeting Fedora Linux 43 Workstation on Wayland (`shell-version: ["49"]`, `session-modes: ["user"]`). Pure ESM with zero transpilation; the only install step is `glib-compile-schemas` for GSettings.
+1. Desktop adapters submit `sense` events. The Shell surface submits `touch` events. Each event carries a timestamp in milliseconds.
+2. The conductor serializes events in a bounded mailbox. It passes each event to `step(state, event)` in [island.js](../extension/core/island.js).
+3. The reducer settles deadlines, applies the event and returns the next state, face, commands and earliest wake. It stores plain data, including desktop IDs. Actors and application objects stay in the Shell process.
+4. The conductor renders before executing commands. This releases the card grab before a calendar command opens GNOME’s menu. Reentrant events wait in the mailbox.
+5. The scheduler keeps at most one pending wake. Disabling the extension stops the conductor, detaches desktop sources and disposes the surface in reverse registration order. Locking carries the countdown across the session change.
 
-## Unslop Visual Direction
+## Interaction and time
 
-- **Product:** A Fedora top-bar instrument that grows outward from the GNOME clock when media, audio, power, Bluetooth, or a focus countdown is active, then closes back into the stock clock.
-- **Character:** Calm, exact, instrument-like.
-- **World:** Matte graphite Fedora workstation hardware with crisp Adwaita typography and Fedora blue focus accents.
-- **Moments:** Real album artwork in the expanded media card and large tabular countdown figures in the expanded timer card.
-- **Signature:** The clock never moves. Every compact state opens outward from the fixed clock axis.
+The carousel order lives in [tokens.js](../extension/core/tokens.js). The reducer opens the preferred page and moves one step per `swipe` gesture, keeping the pinned state. Entering a split face chooses the side under the pointer. A peek grows by 8 × 4 logical pixels. A click during peek pins immediately. The first 180 ms of a newly opened hover card catch a click before it can activate a control.
 
-## Frozen Module Map and Seams
+Leaving starts a 380 ms grace period. Reentry cancels it. A seek grab suspends closure until release. Escape, panel menus, Overview and drag completion suppress reopening while the pointer remains inside. A partial modal grab is popped immediately. Only pinned cards take a modal grab. Both kinds of card block notification banners while open.
 
-```
-extension/
-  metadata.json
-  extension.js             Composition root (enable / disable)
-  stylesheet.css           Unslop dark graphite St styles
-  schemas/
-    org.gnome.shell.extensions.dynamic-island.gschema.xml
-  core/                    Pure ESM, zero gi:// imports (runs in Node 22 and GJS 1.86)
-    tokens.js              Visual palette, 4px spacing scale, radii, motion timings
-    island.js              Pure state machine: rest, step(state, event) -> Step
-    conductor.js           Reentrancy-safe mailbox + single Clock wake scheduler
-    geometry.js            Pure layout math: computeLayout(face, metrics) -> Layout
-    format.js              Pure formatting: duration, track labels, percentages
-  shell/                   GNOME Shell 49 / Clutter / St Adapters
-    scope.js               Reverse-order resource disposal container
-    host.js                Sole Adapter for private Main/panelBox/dateMenu/messageTray APIs
-    motion.js              Single easing curve helper (cubic-bezier(0.22, 1, 0.36, 1))
-    pill.js                Compact, Level, Status, Notice, Elapsed Clutter/St surface
-    cards.js               Expanded MediaCard (with scrub) and CountdownCard views
-  sources/                 Fedora System Adapters (Desk Seam)
-    mpris.js               Dedicated Gio MPRIS2 D-Bus adapter (seek, extrapolate, art)
-    osd.js                 GNOME OSD override (volume, mic, brightness) with fullscreen passthrough
-    power.js               UPowerGlib DisplayDevice plug/unplug and low-battery edges
-    bluetooth.js           GnomeBluetooth connect/disconnect + battery edges
-    timer.js               GSettings persisted wall-clock endsAt + Quick Settings + shortcut
-    control.js             Local D-Bus control seam (org.dynamicisland.Control) for CLI and tests
-tests/
-  core.test.js             Dual-runtime (Node 22 + GJS 1.86) behavioral suite at Core seams
-scripts/
-  check-no-comments.mjs    Zero-comment lexer gate for JS, CSS, XML, and shell
-  check-unslop.mjs         Unslop and deslop-ui token and style gate
-  run-tests.mjs            Runs Node 22 and GJS 1.86 test suites
-  screenshot.sh            Isolated headless GNOME Shell 49 PNG capture across all faces
-  install-fedora.sh        Idempotent Fedora user extension installer + schema compile
-  uninstall-fedora.sh      Clean disable, removal, and schema cleanup
-  islandctl.sh             D-Bus control CLI for live inspection and triggering
-  verify.sh                Master verification lever
-```
+Passing feedback has a finite dwell. Readable items pause on hover and can wait in a bounded queue. No passing item covers an open page. A completed timer closes any page first, including a pinned one, so the keyboard grab never returns by itself. It emits one completion command and one persistence update. The timer adapter posts a critical notification. A hidden countdown retains its absolute deadline. Only a visible running countdown or an expanded playing track needs a one-second refresh. Time & Date wakes once per minute while open. Playing compact media and idle have no periodic work.
 
-## Frozen Contracts
+## Shell integration
 
-### 1. Core Island Interface (`extension/core/island.js`)
+[host.js](../extension/shell/host.js) places the Chrome actor above the panel with fullscreen tracking and no strut. LayoutManager owns visibility and decides it from the allocated position, which is missing for a new actor and stale for a hidden one. The host therefore allocates the root on the primary monitor and refreshes visibility after mounting and after monitor changes. The reducer’s `fullscreen` flag follows whether the root is mapped, so the timer keeps ticking when Overview opens over a fullscreen window. The date button stays mapped and reactive for Super+V. Its container is transparent and excluded from picking, and its button leaves keyboard traversal. The host restores opacity, picking and focus on disposal. GNOME removes the Ctrl+Alt+Tab group when its root is destroyed.
 
-Exports `createInitialState()` and `step(state, event)`.
+[geometry.js](../extension/core/geometry.js) centers every face on the primary monitor and clamps width against the two panel allocations in physical order. The reactive root immediately covers the destination, including the monitor’s top edge. Its child housing starts two logical pixels below that edge. Radius styling belongs to a leaf background. The view is clipped and centered during the transition.
 
-```
-Event:
-  { type: 'sense', at, signal }
-  { type: 'touch', at, gesture }
-  { type: 'wake', at }
-  { type: 'part', at }
+[motion.js](../extension/shell/motion.js) samples an underdamped spring on a finite Clutter timeline. An unchanged target leaves a running spring alone. Retargeting carries the last position and velocity. Expansion settles at 420 ms, collapse at 320 ms and press at 200 ms before Shell speed adjustment. Pages slide for 180 ms by translation and opacity. Buttons press in to 0.97. Reduced motion snaps to every endpoint. The extension attaches no effects.
 
-Signal:
-  { tag: 'media', media: { id, title, artist, artUrl, playing, canNext, canPrev, canSeek, lengthUs, positionUs, rate, sampledAt } | null }
-  { tag: 'countdown', countdown: { tag: 'running', endsAt } | { tag: 'paused', remainingMs } | null }
-  { tag: 'level', icon, label, value, maxLevel }
-  { tag: 'status', id, icon, label, figure, tone }
-  { tag: 'notice', id, icon, title, body, tone, dwellMs }
-  { tag: 'retract', id }
+[scroll.js](../extension/shell/scroll.js) sends horizontal scrolling to the carousel and vertical scrolling to a visible timer. [swipe.js](../extension/core/swipe.js) turns one page per flick. A flick ends when the touchpad reports a finish or stays quiet for 220 ms.
 
-Gesture:
-  { tag: 'press', target: 'lead' | 'trail' | 'clock' | 'backdrop' }
-  { tag: 'open', kind: 'media' | 'countdown' }
-  { tag: 'toggle' }
-  { tag: 'close' }
-  { tag: 'dismiss' }
-  { tag: 'enter' }
-  { tag: 'leave' }
-  { tag: 'media', action: 'toggle' | 'next' | 'previous' | 'raise' }
-  { tag: 'seek', positionUs }
-  { tag: 'timer', action: 'start' | 'pause' | 'resume' | 'add' | 'stop', minutes }
-  { tag: 'wind', minutes }
+While a card owns the grab, the surface returns lost keyboard focus to the root. When any other grab ends it rechecks the pointer, because no crossing event arrives for a pointer that left during that grab.
 
-Step:
-  { state, face, wakeAt, commands }
+## App Shelf
 
-Face:
-  { tag: 'rest' }
-  { tag: 'compact', lead, trail, unread }
-  { tag: 'level', icon, label, value, maxLevel, percent }
-  { tag: 'status', id, icon, label, figure, tone }
-  { tag: 'elapsed', title, detail }
-  { tag: 'notice', id, icon, title, body, tone }
-  { tag: 'media', media, countdown, positionUs, lengthUs }
-  { tag: 'countdown', remainingMs, running, media }
+[apps.js](../extension/sources/apps.js) owns writes to `pinned-apps`. [pins.js](../extension/core/pins.js) normalizes IDs, preserves order and limits capacity to four. Shell resolves apps again on installation changes. Preferences uses GioUnix desktop entries and can remove unavailable apps.
 
-Command:
-  { to: 'media', action: 'toggle' | 'next' | 'previous' | 'raise' | 'seek', positionUs }
-  { to: 'timer', action: 'persist', countdown }
-  { to: 'timer', action: 'complete' }
-  { to: 'calendar', action: 'toggle' }
-```
+[dropTarget.js](../extension/shell/dropTarget.js) accepts native AppIcon sources that resolve to the same installed Shell application. A temporary drag monitor tracks exits. Hover shows the app, duplicate warning or capacity warning. The drop delegate performs the sole edit. GNOME Shell 49 normally persists the grid on every drag end, even after a cancelled drop. For an island drop only, the delegate replaces that single save with a redisplay of the saved layout. It restores the original method before redisplay, returns an app without a saved position to the slot it had when the drag began, and also cleans up on cancellation, Overview exit or disable. See [ADR 0002](adr/0002-permanent-island.md).
 
-### 2. Conductor Interface (`extension/core/conductor.js`)
+## Utility slot
 
-Exports `createConductor({ desk, surface, clock, initialState })` returning `{ dispatch(event), getState(), getFace(), stop() }`.
-- Reentrancy-safe FIFO mailbox capped at 256 events.
-- Single scheduled wake via `clock.wakeAt(at, fn)`.
-- On each step: renders `face` to `surface.render(face, state)`, performs `commands` via `desk.perform(command)`, schedules next wake.
-- `stop()` dispatches `{ type: 'part', at: clock.now() }`, cancels wake, detaches `desk`, unmounts `surface`, and returns the surviving `state`.
+[utility.js](../extension/sources/utility.js) owns `utility-widget` and `todo-items`. [todos.js](../extension/core/todos.js) parses the JSON array defensively, edits it immutably and picks the four visible rows. Settings changes return to the reducer as signals, so the island and Preferences stay in step.
 
-### 3. Geometry Interface (`extension/core/geometry.js`)
+[clipboard.js](../extension/sources/clipboard.js) listens to the selection’s `owner-changed` signal while the clipboard widget is chosen. Texts stay inside that adapter. The reducer, its faces and the D-Bus state carry only numeric entry IDs, and the card asks the adapter for a shortened preview.
 
-Exports `computeLayout(face, metrics)`.
-- `metrics`: `{ monitorX, monitorY, monitorWidth, panelHeight, clockX, clockWidth, leftEdge, rightEdge, scaleFactor }`.
-- Returns `{ visible, mode, x, y, width, height, radius, leadWidth, trailWidth, clockOffsetX }`.
-- Invariant: `x + clockOffsetX === clockX` on every compact and transient face, with compact wings sized to their active side and clamped cleanly inside `[leftEdge + 8, rightEdge - 8]`.
+## Verification
 
-### 4. Host and Surface Adapters
+Run `bash scripts/verify.sh` for the static gates, dual-runtime suite, isolated Shell probes and package inspection. Run `bash scripts/screenshot-prefs.sh` for the separate Libadwaita process. Each graphical run has a temporary home, keyfile settings backend, private buses and a virtual Wayland monitor. The coexistence probe copies an installed Blur my Shell extension into that temporary environment when available.
 
-- `host.js` owns `Main.layoutManager.addChrome(root, { trackFullscreen: true, affectsStruts: false })`, raises `root` right above `Main.layoutManager.panelBox`, manages `dateMenu.container.opacity` + unread dot mirroring, manages `Main.messageTray.bannerBlocked` only while expanded (restoring `dateMenu.menu.isOpen`), and exposes fullscreen detection for OSD passthrough.
-- `pill.js` and `cards.js` render strictly from `face` + `layout` and emit `Gesture` objects via callback.
-
-## Pre-Agreed Test Seams
-
-1. **Core Island Seam (`step`)**: tested in both Node 22 and GJS 1.86 for priority preemption, dwell expiry, hover hold, media pause timeout, countdown tick/expiry, wind guard (only active timer), split wing assignment, and invariant fuzzing.
-2. **Conductor Seam (`createConductor`)**: tested with fake Desk, Surface, and ManualClock for reentrant commands, single active wake timer, error isolation, and clean `stop()`.
-3. **Geometry Seam (`computeLayout`)**: tested for exact clock center invariance across all faces, 4px grid alignment, and clamping on narrow monitors.
-4. **Static Gates (`check-no-comments.mjs`, `check-unslop.mjs`)**: verify zero comments in all source code and zero slop tokens/patterns.
-5. **Headless GNOME Shell 49 Seam (`scripts/screenshot.sh`)**: boots real GNOME Shell 49 in an isolated session, drives the extension over `org.dynamicisland.Control`, captures PNG screenshots for every face, and verifies non-blank output plus enable/disable teardown.
+The probes drive real virtual input for hover, dismissal, Grid and Dash drags, shortcuts, scrubbing and Preferences. Fixtures supply media metadata, power and Bluetooth events. A GTK fullscreen client exercises hiding, OSD routing and countdown completion. The HiDPI run checks idle work over 60 seconds before applying a 2× Shell theme scale. Another session makes the second of two virtual monitors primary and checks fullscreen on each. These probes measure extension behavior. They do not measure hardware scanout, GPU power or physical device events.

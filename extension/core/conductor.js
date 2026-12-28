@@ -10,7 +10,7 @@ export function createConductor({
 }) {
     const mailbox = [];
     let state = initialState ?? createInitialState();
-    let face = { tag: 'rest' };
+    let face = { tag: 'idle' };
     let cancelWake = null;
     let latestAt = -Infinity;
     let draining = false;
@@ -93,7 +93,7 @@ export function createConductor({
         attempt(() => {
             state = step(state, { type: 'part', at: Math.max(latestAt, clock.now()) }).state;
         });
-        face = { tag: 'rest' };
+        face = { tag: 'idle' };
         attempt(() => adapter?.detach());
         attempt(() => surface.unmount());
         return state;
@@ -108,6 +108,7 @@ export function createConductor({
     return {
         dispatch,
         getState: () => state,
+        hasWake: () => cancelWake !== null,
         getFace: () => face,
         stop,
     };

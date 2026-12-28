@@ -1,43 +1,29 @@
-# Domain Glossary
+# DynamicIsland glossary
 
-Canonical terms for DynamicIsland on Fedora Linux.
+**Island** is the top-center surface on the primary monitor. It stays mounted through Overview. GNOME hides it in fullscreen.
 
-## Island
+**Housing** is the visible, rounded background and its content. Its spring animation runs inside a separate hit region that reaches the top edge of the monitor.
 
-The single top-center surface anchored to the desktop clock that expands only when something is happening and disappears back into the stock clock at rest.
+**Face** is the current presentation. The idle face is empty. Compact faces show media, a timer, or both in a split view. Expanded cards show one page of the carousel. The other faces show a drop target or passing feedback.
 
-## Standing Activity
+**Peek** is the small expansion on pointer entry. After 200 ms the preferred page opens without taking focus.
 
-An ongoing activity that persists until it ends or expires after inactivity. In v1 there are two standing activities: Media and Countdown.
+**Pinned card** is a card kept open by a click or keyboard command. It owns a Shell grab until dismissal. A hover card has no grab and closes 380 ms after pointer exit.
 
-## Passing Activity
+**Carousel** is the fixed row of five pages: Apps, Time & Date, Now Playing, the utility slot and Settings. Every page is 360 × 184 logical pixels, so a swipe never moves the card edge. It stops at both ends.
 
-A momentary event that takes the front for a bounded dwell and then clears automatically. In v1 passing activities are Level, Status, Elapsed, and Notice.
+**Preferred page** is where hover, a click or the shortcut lands. Media wins, then an active timer, then Time & Date.
 
-## Front
+**Utility slot** is the fourth page. Its **widget** is the timer, the to-do list or the clipboard history.
 
-The single activity that holds the island's full focus at a given instant, either a passing activity or an expanded standing card.
+**Visit** is a timer opened from its own pill while another widget is chosen. Leaving the page ends the visit.
 
-## Queue
+**App Shelf** holds up to four ordered application desktop IDs. Pinning an app saves a shortcut independently of whether a card is pinned.
 
-Passing activities waiting for the front when a higher-priority or currently held item occupies it.
+**Standing activity** is media playback or a running or paused countdown. Both can continue behind other faces.
 
-## Dwell
+**Passing activity** is a level, status, notice or elapsed timer. The front item is visible for its dwell time. Hover pauses dwell for notices and elapsed timers. Up to three readable items wait in the queue.
 
-The time window a passing activity holds the front before expiring, pausing while the pointer holds a readable item open.
+**Gesture** carries user input or an interaction change to the reducer. A **command** asks a desktop adapter to perform an action such as seeking, saving a timer or toggling the calendar.
 
-## Wing
-
-The symmetric space flanking the stationary clock. Media owns the lead wing on the left and Countdown owns the trail wing on the right so items never jump sides.
-
-## Face
-
-The pure visual state the island presents at a moment in time: Rest, Compact, Level, Status, Elapsed, Notice, MediaCard, or CountdownCard.
-
-## Gesture
-
-An input performed by the person on the island: pressing a wing, pressing the clock, opening or closing a card, toggling playback, seeking, winding an active countdown, or dismissing a passing item.
-
-## Command
-
-An outward action the island requests from the desktop: media playback control, seeking, opening the calendar, updating persisted timer state, playing a completion chime, or posting a critical completion alert.
+**Wake** is the single next deadline chosen by the reducer. The conductor cancels the prior wake when a new event changes that deadline.

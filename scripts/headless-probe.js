@@ -7,7 +7,8 @@ import St from 'gi://St';
 import Cairo from 'cairo';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
-import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
+import * as AppDisplay from 'resource:///org/gnome/shell/ui/appDisplay.js';
+import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 const UUID = 'dynamic-island@fedora.local';
@@ -16,7 +17,7 @@ const ASSET_DIR = GLib.getenv('ISLAND_ASSET_DIR');
 const RESULT_PATH = GLib.getenv('ISLAND_RESULT');
 const SETTLE_MS = 700;
 const PILL_CROP = { width: 640, height: 36 };
-const HOUSING_RGB = [24, 25, 28];
+const PAGES = ['apps', 'clock', 'media', 'utility', 'settings'];
 
 const failures = [];
 const captured = [];
@@ -62,6 +63,7 @@ function mediaFixture(artPath, overrides = {}) {
     const island = controller();
     return {
         id: 'fixture-track',
+        desktopId: 'org.gnome.Decibels.desktop',
         title: 'Northern Line',
         artist: 'Hollow Coast',
         artUrl: GLib.filename_to_uri(artPath, null),
@@ -133,78 +135,26 @@ async function settle(ms = SETTLE_MS) {
     await Scripting.waitLeisure();
 }
 
-function assertRest(name) {
-    const stage = controller().getHost().getStageContainer();
-    check(controller().getFace().tag === 'rest', `${name}: face is ${controller().getFace().tag}, expected rest`);
-    check(!stage.visible, `${name}: island is still visible at rest`);
-    check(dateMenu().container.opacity === 255, `${name}: stock clock not restored`);
-    check(Main.modalCount === 0, `${name}: modal grab left behind`);
-}
-
 function assertActive(name, tag) {
-    const island = controller();
-    const host = island.getHost();
-    const stage = host.getStageContainer();
-    const root = host.getRoot();
-    const layout = island.getLayout();
-    const metrics = island.getMetrics();
-    const card = tag === 'media' || tag === 'countdown';
-
-    check(island.getFace().tag === tag, `${name}: face is ${island.getFace().tag}, expected ${tag}`);
-    check(stage.visible && stage.mapped, `${name}: island is not mapped`);
-    check(dateMenu().container.opacity === 0, `${name}: stock clock is not hidden behind the island`);
-    check(bannersBlocked() === card, `${name}: banner blocking should be ${card}`);
-    check(Main.modalCount === (card ? 1 : 0), `${name}: modal count is ${Main.modalCount}`);
-
-    const rootBox = box(root);
-    check(rootBox.width > 0 && rootBox.height > 0, `${name}: island has no allocation`);
-    for (const key of ['x', 'y', 'width', 'height']) {
-        check(Math.abs(rootBox[key] - layout[key]) <= 1,
-            `${name}: ${key} is ${rootBox[key]}, layout wants ${layout[key]}`);
-    }
-
-    const [clock] = findAll(root, actor => hasClass(actor, 'di-clock'));
-    const clockBox = box(clock);
-    const stockBox = box(dateMenu()._clockDisplay);
-    const drift = clockBox.x + clockBox.width / 2 - (stockBox.x + stockBox.width / 2);
-    check(Math.abs(drift) <= 1, `${name}: clock center drifted ${drift}px`);
-    const vertical = clockBox.y + clockBox.height / 2 - metrics.panelHeight / 2;
-    check(Math.abs(vertical) <= 1, `${name}: clock moved ${vertical}px vertically`);
-
-    const [trailContent] = findAll(stage, actor =>
-        hasClass(actor, 'di-wing-content-tight') && actor.mapped && hasClass(actor.get_parent(), 'di-wing-trail'));
-    if (trailContent) {
-        const content = box(trailContent);
-        const wing = box(trailContent.get_parent());
-        const outer = wing.x + wing.width - (content.x + content.width);
-        const inner = content.x - wing.x;
-        check(outer <= 8 || Math.abs(outer - inner) <= 2,
-            `${name}: trail content is neither on the outer edge nor centered`);
-    }
-
-    const controls = findAll(stage, actor => actor instanceof St.Button && actor.mapped);
-    for (const control of controls) {
-        const inner = box(control);
-        check(inner.width > 0 && inner.height > 0, `${name}: a control has no allocation`);
-        check(inner.x >= rootBox.x - 1 && inner.y >= rootBox.y - 1 &&
-            inner.x + inner.width <= rootBox.x + rootBox.width + 1 &&
-            inner.y + inner.height <= rootBox.y + rootBox.height + 1,
-        `${name}: control "${control.accessible_name || control.label}" overflows the island ` +
-            `(${JSON.stringify(inner)} in ${JSON.stringify(rootBox)})`);
-    }
-
-    const figures = findAll(stage, actor => actor instanceof St.Label && actor.mapped &&
-        ['di-figure', 'di-hero', 'di-time', 'di-clock-label', 'di-wing-label'].some(value => hasClass(actor, value)));
-    for (const figure of figures) {
-        check(!figure.clutter_text.get_layout().is_ellipsized(),
-            `${name}: text "${figure.text}" is truncated ` +
-                `(${figure.width}px of ${figure.clutter_text.get_preferred_width(-1)[1]}px)`);
-    }
+    const current = controller();
+    const layout = current.getLayout();
+    const root = islandRoot();
+    const visual = box(current.getHost().getStageContainer());
+    const monitor = Main.layoutManager.primaryMonitor;
+    check(current.getFace().tag === tag, `${name}: expected ${tag}, saw ${current.getFace().tag}`);
+    check(root.mapped && root.y === 0 && root.height === layout.height + layout.y,
+        `${name}: hit region misses top edge`);
+    check(visual.width === layout.width && visual.height === layout.height && visual.y === layout.y,
+        `${name}: unexpected geometry ${JSON.stringify(visual)}`);
+    check(Math.abs(visual.x + visual.width / 2 - monitor.x - monitor.width / 2) <= 1, `${name}: off center`);
+    check(!current.running(), `${name}: timeline still running`);
+    check(dateMenu().container.opacity === 0 && !dateMenu().can_focus, `${name}: date visible or focusable`);
+    check(bannersBlocked() === PAGES.includes(tag), `${name}: banner ownership`);
 }
 
-async function capture(name, size) {
+async function capture(name, size, settled = false) {
     const metrics = controller().getMetrics();
-    const center = metrics.clockX + metrics.clockWidth / 2;
+    const center = metrics.monitorX + metrics.monitorWidth / 2;
     const x = Math.round(center - size.width / 2);
     const path = GLib.build_filenamev([OUTPUT_DIR, `${name}.png`]);
     const stream = Gio.File.new_for_path(path).replace(null, false, Gio.FileCreateFlags.NONE, null);
@@ -223,13 +173,27 @@ async function capture(name, size) {
             const offset = row * stride + column * channels;
             const rgb = [pixels[offset], pixels[offset + 1], pixels[offset + 2]];
             colors.add(rgb.join(','));
-            if (rgb.every((value, index) => Math.abs(value - HOUSING_RGB[index]) <= 1))
+            if (rgb.every(value => value === 0))
                 housing++;
         }
     }
+    if (settled && PAGES.includes(tag())) {
+        const { y, height } = controller().getLayout();
+        const sample = row => {
+            const offset = row * stride + Math.round(pixbuf.get_width() / 2) * channels;
+            return [...pixels.slice(offset, offset + 3)];
+        };
+        const fill = sample(y + height - 4);
+        const edge = sample(y + height - 1);
+        check(fill.every(value => value === 0), `${name}: housing is ${fill}, expected pure black`);
+        check(edge.every(value => Math.abs(value - 36) <= 2), `${name}: hairline is ${edge}`);
+        const dots = findAll(islandRoot(), actor => hasClass(actor, 'di-dot') && actor.mapped);
+        check(dots.length === 5 && dots.findIndex(dot => dot.has_style_pseudo_class('selected')) === PAGES.indexOf(tag()),
+            `${name}: wrong page dot`);
+        check(dots.every(dot => box(dot).width === 4 && box(dot).height === 4), `${name}: dots are not 4px`);
+    }
     check(colors.size > 8, `${name}: screenshot looks blank (${colors.size} colors)`);
-    if (controller().getFace().tag !== 'rest')
-        check(housing > 400, `${name}: island surface is not painted (${housing} pixels)`);
+    check(housing > 400, `${name}: island surface is not painted (${housing} pixels)`);
     captured.push(name);
     note(`captured ${name} ${pixbuf.get_width()}x${pixbuf.get_height()} colors=${colors.size}`);
 }
@@ -237,7 +201,7 @@ async function capture(name, size) {
 async function shoot(name, tag, size = PILL_CROP) {
     await settle();
     assertActive(name, tag);
-    await capture(name, size);
+    await capture(name, size, true);
 }
 
 function cardCrop() {
@@ -257,56 +221,6 @@ async function reset() {
     sense({ tag: 'media', media: null });
     clearMessages();
     await settle();
-}
-
-async function checkUnread() {
-    const source = MessageTray.getSystemSource();
-    source.addNotification(new MessageTray.Notification({
-        source,
-        title: 'Probe',
-        body: 'Unread indicator check',
-        urgency: MessageTray.Urgency.LOW,
-    }));
-    await settle(1200);
-    const [dot] = findAll(islandRoot(), actor => hasClass(actor, 'di-unread'));
-    const stock = dateMenu()._indicator;
-    check(stock.visible, 'unread: stock indicator did not appear');
-    check(dot.visible && dot.mapped, 'unread: mirrored dot is missing');
-    if (dot.mapped) {
-        const mine = box(dot);
-        const theirs = box(stock);
-        check(Math.abs(mine.x - theirs.x) <= 1 && Math.abs(mine.y - theirs.y) <= 1,
-            `unread: dot at ${mine.x},${mine.y}, stock at ${theirs.x},${theirs.y}`);
-    }
-    clearMessages();
-    await settle();
-    check(!dot.visible, 'unread: mirrored dot did not clear');
-}
-
-async function checkInteractions() {
-    touch({ tag: 'press', target: 'lead' });
-    await settle();
-    check(controller().getFace().tag === 'media', 'interaction: lead did not open the media card');
-    const [close] = findAll(islandRoot(), actor => actor instanceof St.Button &&
-        actor.accessible_name === 'Close' && actor.mapped);
-    close.emit('clicked', Clutter.BUTTON_PRIMARY);
-    await settle();
-    check(controller().getFace().tag === 'compact', 'interaction: close button did not close the card');
-    check(Main.modalCount === 0, 'interaction: modal not released after close');
-    check(!bannersBlocked(), 'interaction: banners still blocked after close');
-
-    touch({ tag: 'press', target: 'lead' });
-    await settle();
-    touch({ tag: 'press', target: 'clock' });
-    await settle();
-    check(dateMenu().menu.isOpen, 'interaction: clock did not open the calendar');
-    check(dateMenu().container.opacity === 255, 'interaction: stock clock hidden while calendar is open');
-    check(!controller().getHost().getStageContainer().visible, 'interaction: island covers the open calendar');
-    dateMenu().menu.close();
-    await settle();
-    check(Main.modalCount === 0, 'interaction: modal left after calendar closed');
-    check(!bannersBlocked(), 'interaction: banners still blocked after calendar');
-    check(dateMenu().container.opacity === 0, 'interaction: island did not return after calendar');
 }
 
 function createInput() {
@@ -329,16 +243,33 @@ function createInput() {
         await button(code, false);
         await settle();
     };
-    const key = async symbol => {
+    const key = async (symbol, wait = SETTLE_MS) => {
         keyboard.notify_keyval(time(), symbol, Clutter.KeyState.PRESSED);
         keyboard.notify_keyval(time(), symbol, Clutter.KeyState.RELEASED);
-        await settle();
+        await Scripting.sleep(wait);
+    };
+    const type = async text => {
+        for (const letter of text) {
+            for (const pressed of [Clutter.KeyState.PRESSED, Clutter.KeyState.RELEASED])
+                keyboard.notify_keyval(time(), Clutter.unicode_to_keysym(letter.codePointAt(0)), pressed);
+            await Scripting.sleep(20);
+        }
+        await settle(200);
+    };
+    const flick = async (dx, dy = 0, events = 12) => {
+        for (let index = 0; index < events; index++) {
+            pointer.notify_scroll_continuous(time(), dx, dy, Clutter.ScrollSource.FINGER, Clutter.ScrollFinishFlags.NONE);
+            await Scripting.sleep(8);
+        }
+        pointer.notify_scroll_continuous(time(), 0, 0, Clutter.ScrollSource.FINGER,
+            Clutter.ScrollFinishFlags.HORIZONTAL | Clutter.ScrollFinishFlags.VERTICAL);
+        await settle(350);
     };
     const scroll = async direction => {
         pointer.notify_discrete_scroll(time(), direction, Clutter.ScrollSource.WHEEL);
         await settle(300);
     };
-    return { move, button, click, key, scroll };
+    return { move, button, click, key, scroll, type, flick };
 }
 
 function centerOf(actor) {
@@ -355,95 +286,522 @@ function mappedByName(name) {
         actor.accessible_name === name && actor.mapped)[0] ?? null;
 }
 
-async function checkMotion() {
-    if (!St.Settings.get().enable_animations) {
-        note('animations are disabled, curve check skipped');
+const state = () => controller().getState();
+const tag = () => controller().getFace().tag;
+const away = [200, 700];
+
+const { LEFT, RIGHT, UP, DOWN } = Clutter.ScrollDirection;
+
+function gridOrder() {
+    const { _grid: grid } = Main.overview._overview.controls.appDisplay;
+    return JSON.stringify(Array.from({ length: grid.nPages }, (_, page) =>
+        grid.getItemsAtPage(page).filter(item => item.visible).map(item => item.id)));
+}
+
+async function checkDrag(input, dash, name, expected) {
+    if (dash)
+        Main.overview.show();
+    else
+        Main.overview.showApps();
+    await settle(1000);
+    const settings = new Gio.Settings({ schema_id: 'org.gnome.shell' });
+    const read = key => settings.get_value(key).print(true);
+    const favorites = read('favorite-apps');
+    const layout = read('app-picker-layout');
+    const original = [...state().pinnedApps];
+    const area = dash ? Main.overview.dash : Main.overview._overview.controls.appDisplay;
+    const icons = findAll(area, actor => actor instanceof AppDisplay.AppIcon && actor.mapped &&
+        actor.get_paint_opacity() > 0).filter(actor => {
+        const [x, y] = centerOf(actor);
+        return x > 0 && x < 1920 && y > 0 && y < 1080 &&
+            actor.contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y));
+    });
+    const savePages = Main.overview._overview.controls.appDisplay._savePages;
+    const source = icons.find(icon => original.includes(icon.app.get_id()) === (expected === 'duplicate'));
+    if (!source)
+        throw new Error(`${name}: no draggable icon`);
+    const order = gridOrder();
+    const id = source.app.get_id();
+    const monitors = DND.dragMonitors.length;
+    const [x, y] = centerOf(source);
+    await input.move(x, y);
+    await input.button(Clutter.BUTTON_PRIMARY, true);
+    await Scripting.sleep(200);
+    await input.move(x + 45, y);
+    if (expected === 'cancel') {
+        await input.move(960, 16);
+        await input.key(Clutter.KEY_Escape, 30);
+        await input.button(Clutter.BUTTON_PRIMARY, false);
+        await settle(600);
+        check(JSON.stringify(original) === JSON.stringify(state().pinnedApps), `${name}: Escape still pinned the app`);
+        check(!state().drag && !mappedByClass('di-target'), `${name}: highlight survived Escape`);
+        await input.move(...away);
+        Main.overview.hide();
+        await settle();
         return;
     }
-    touch({ tag: 'open', kind: 'media' });
-    const transition = islandRoot().get_transition('width');
-    check(transition?.progress_mode === Clutter.AnimationMode.CUBIC_BEZIER,
-        `motion: width transition uses mode ${transition?.progress_mode}`);
-    await settle();
-    touch({ tag: 'close' });
+    check(mappedByClass('di-target'), `${name}: no drag highlight`);
+    if (!dash) {
+        const neighbor = icons.map(centerOf).find(([a, b]) => a > x + 90 && Math.abs(y - b) < 20);
+        if (!neighbor)
+            throw new Error('No adjacent grid gap');
+        await input.move(neighbor[0] + 84, y);
+        await Scripting.sleep(450);
+        check(order !== gridOrder(), `${name}: the pause did not move a grid icon`);
+    }
+    for (let i = 1; i <= 8; i++)
+        await input.move(x + (960 - x) * i / 8, y + (16 - y) * i / 8);
+    await input.move(964, 15);
+    await Scripting.sleep(500);
+    check(state().drag?.action === expected, `${name}: expected ${expected}, got ${JSON.stringify(state().drag)}`);
+    await input.move(1050, 54);
+    await capture(name, { width: 640, height: 160 });
+    await input.button(Clutter.BUTTON_PRIMARY, false);
+    await settle(1000);
+    const wanted = expected === 'add' ? [...original, id] : original;
+    check(JSON.stringify(wanted) === JSON.stringify(state().pinnedApps), `${name}: unexpected shelf order`);
+    check(favorites === read('favorite-apps'), `${name}: favorites changed`);
+    check(Main.overview._overview.controls.appDisplay._savePages === savePages, `${name}: grid method not restored`);
+    check(layout === read('app-picker-layout'), `${name}: app-picker-layout changed`);
+    check(order === gridOrder(), `${name}: grid order went from ${order} to ${gridOrder()}`);
+    check(DND.dragMonitors.length === monitors && !state().drag && !mappedByClass('di-target'),
+        `${name}: drag monitor or highlight survived`);
+    await input.move(...away);
+    Main.overview.hide();
     await settle();
 }
 
-async function checkPointer(artPath) {
-    const input = createInput();
-    const away = [200, 700];
-    const state = () => controller().getState();
-    const faceTag = () => controller().getFace().tag;
+function slidingCards() {
+    return findAll(islandRoot(), actor => hasClass(actor, 'di-card') && actor.visible && actor.translation_x !== 0);
+}
 
+async function hoverPage(input, page) {
+    await input.move(...away);
+    await settle(850);
+    await input.move(960, 0);
+    await settle(500);
+    while (PAGES.indexOf(tag()) !== PAGES.indexOf(page)) {
+        const before = tag();
+        await input.scroll(PAGES.indexOf(tag()) < PAGES.indexOf(page) ? RIGHT : LEFT);
+        if (tag() === before)
+            throw new Error(`cannot swipe from ${before} to ${page}`);
+    }
+    await settle();
+}
+
+async function checkShelf(input) {
+    await input.move(960, 0);
+    await capture('01b-peek', { width: 640, height: 48 });
+    await hoverPage(input, 'apps');
+    await shoot('01c-empty-shelf', 'apps', cardCrop());
+    check(Main.modalCount === 0 && mappedByName('Add apps'), 'empty shelf state');
+    await input.key(Clutter.KEY_Escape);
+    check(tag() === 'idle' && state().suppressed, 'Escape reopened the island');
+    await input.move(...away);
+    await checkDrag(input, false, 'cancelled drag', 'cancel');
+    await checkDrag(input, true, '01d-dash-drop', 'add');
+    const shell = new Gio.Settings({ schema_id: 'org.gnome.shell' });
+    const layout = shell.get_value('app-picker-layout');
+    shell.set_value('app-picker-layout', new GLib.Variant('aa{sv}', []));
+    await settle();
+    await checkDrag(input, false, '01e-grid-drop', 'add');
+    shell.set_value('app-picker-layout', layout);
+    await checkDrag(input, true, '01f-duplicate', 'duplicate');
+    await hoverPage(input, 'apps');
+    await shoot('01g-shelf-two', 'apps', cardCrop());
+    check(Main.modalCount === 0, 'hover shelf took a grab');
+    const tile = mappedByClass('di-app');
+    await input.click(...centerOf(tile), Clutter.BUTTON_SECONDARY);
+    check(!dateMenu().menu.isOpen && Main.modalCount === 1 && mappedByName('Remove'), 'remove menu ownership');
+    const remove = mappedByName('Remove');
+    const color = remove.get_theme_node().get_background_color();
+    check(global.stage.get_key_focus() === remove && color.red === 0x1d && color.green === 0x1f && color.blue === 0x23,
+        `focused Remove background is ${color.to_string()}`);
+    await input.move(960, 120);
+    await capture('01j-remove', cardCrop());
+    await input.key(Clutter.KEY_Escape);
+    check(tag() === 'apps' && !mappedByName('Remove') && Main.modalCount === 1,
+        'Escape dismissed the card with its Remove menu');
+    check(global.stage.get_key_focus() === islandRoot(), 'hiding Remove lost keyboard focus');
+    await input.click(...centerOf(mappedByClass('di-app')), Clutter.BUTTON_SECONDARY);
+    await input.click(...centerOf(mappedByName('Remove')));
+    check(state().pinnedApps.length === 1 && tag() === 'apps', 'remove did not keep card open');
+    await input.key(Clutter.KEY_Escape);
+    await input.move(...away);
+    const settings = extensionObject().stateObj.getSettings();
+    settings.set_strv('pinned-apps', ['org.gnome.Nautilus.desktop', 'org.gnome.Calculator.desktop',
+        'org.gnome.TextEditor.desktop', 'org.mozilla.firefox.desktop']);
+    await hoverPage(input, 'apps');
+    await shoot('01h-shelf-four', 'apps', cardCrop());
+    await input.move(...away);
+    await settle(850);
+    await checkDrag(input, false, '01i-full', 'full');
+    settings.set_strv('pinned-apps', ['missing.desktop']);
+    await hoverPage(input, 'apps');
+    await input.click(960, 0);
+    const missing = mappedByClass('di-app');
+    check(missing?.opacity < 255, 'missing app is not dimmed');
+    await input.key(Clutter.KEY_Tab);
+    await input.key(Clutter.KEY_Menu);
+    check(Boolean(mappedByName('Remove')), 'keyboard removal unavailable');
+    await input.key(Clutter.KEY_Return);
+    check(!state().pinnedApps.length && tag() === 'apps', 'keyboard did not remove missing app');
+    await input.key(Clutter.KEY_Escape);
+    await input.move(...away);
+    settings.set_strv('pinned-apps', ['org.example.IslandProbe.desktop']);
+    await hoverPage(input, 'apps');
+    await input.click(...centerOf(mappedByName('Island Probe')));
+    check(GLib.file_test(GLib.build_filenamev([ASSET_DIR, 'activated']), GLib.FileTest.EXISTS),
+        'pinned desktop application did not launch');
+    check(!state().open && Main.modalCount === 0, 'app launch left a grab');
+    await input.move(...away);
+    settings.set_strv('pinned-apps', []);
+}
+
+async function checkMotion(input) {
+    const stage = controller().getHost().getStageContainer();
+    const samples = [];
+    const handler = stage.connect('notify::width', () => {
+        if (tag() === 'media')
+            samples.push([stage.width, islandRoot().width, stage.y]);
+    });
+    const size = { width: 440, height: 208 };
+    const entered = GLib.get_monotonic_time();
+    await input.move(940, 0);
+    await Scripting.sleep(Math.max(1, 170 - Math.floor((GLib.get_monotonic_time() - entered) / 1000)));
+    await capture('15-motion-000', size);
+    while (tag() !== 'media')
+        await Scripting.sleep(4);
+    const opened = state().guardUntil - 180;
+    for (const ms of [80, 170, 260, 420]) {
+        await Scripting.sleep(Math.max(1, opened + ms - controller().now()));
+        if (ms === 80) {
+            const visible = mappedByClass('di-art-card')?.get_paint_opacity() ?? 0;
+            check(visible > 60, `card content opacity is ${visible} after 80 ms`);
+            note(`card content opacity ${visible} at ${controller().now() - opened} ms`);
+        }
+        await capture(`15-motion-${String(ms).padStart(3, '0')}`, size);
+    }
+    await settle(180);
+    stage.disconnect(handler);
+    const peak = Math.max(...samples.map(sample => sample[0]));
+    check(peak > 360 && peak < 386 && stage.width === 360, `spring peak ${peak}, settled ${stage.width}`);
+    check(samples.every(([, width, y]) => width === 360 && y === 2), 'spring moved hit area or top edge');
+    note(`spring peak ${peak}px in ${samples.length} allocations`);
+    await input.move(...away);
+    await settle(850);
+    const indicator = new St.Widget({ width: 24, height: 16 });
+    await input.move(940, 0);
+    await Scripting.sleep(180);
+    check(controller().running() && tag() === 'media', 'no spring to interrupt');
+    Main.panel._rightBox.add_child(indicator);
+    indicator.get_allocation_box();
+    check(controller().running(), 'a panel resize stopped the running spring');
+    await Scripting.sleep(40);
+    check(controller().running(), 'the spring died after a panel resize');
+    await settle();
+    indicator.destroy();
+    check(stage.width === 360, 'the spring did not settle after a panel resize');
+    await input.move(...away);
+    await Scripting.sleep(380);
+    await input.move(940, 0);
+    await settle();
+    check(tag() === 'media' && stage.width === 360 && !controller().running(), 'interrupted collapse did not settle');
+}
+
+async function checkReducedMotion(input) {
+    const settings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    settings.set_boolean('enable-animations', false);
+    await settle(300);
+    await input.move(960, 0);
+    check(!controller().running() && controller().getHost().getStageContainer().width === 136,
+        'reduced motion started a timeline');
+    await settle(400);
+    await input.scroll(RIGHT);
+    const offset = slidingCards().length;
+    check(tag() === 'media' && !mappedByClass('di-clock') && offset === 0,
+        `reduced motion: ${tag()} with ${offset} sliding pages`);
+    await input.move(...away);
+    settings.set_boolean('enable-animations', true);
+    await settle(300);
+}
+
+async function checkPointer(input, artPath) {
     sense({ tag: 'media', media: mediaFixture(artPath) });
     await settle();
-    await checkMotion();
-    await input.move(...away);
-    await settle();
-    check(!Main.overview.visible && Main.modalCount === 0,
-        `pointer: shell is not idle before input checks (modal ${Main.modalCount})`);
-
-    await input.click(...centerOf(mappedByClass('di-wing-lead')));
-    check(faceTag() === 'media', `pointer: lead click gave ${faceTag()}`);
-    await input.key(Clutter.KEY_Escape);
-    check(faceTag() === 'compact', `keyboard: Escape left ${faceTag()}`);
-
-    await input.click(...centerOf(mappedByClass('di-wing-lead')));
-    await input.key(Clutter.KEY_Tab);
-    const focus = global.stage.get_key_focus();
-    check(focus && focus !== islandRoot() && islandRoot().contains(focus),
-        'keyboard: Tab did not move focus to a control in the card');
-    await input.click(...away);
-    check(faceTag() === 'compact', `pointer: outside click left ${faceTag()}`);
-    check(Main.modalCount === 0, 'pointer: modal left after outside click');
-
-    await input.click(...centerOf(mappedByClass('di-wing-lead')));
+    await checkMotion(input);
+    await shoot('08-expanded-media', 'media', cardCrop());
+    check(!state().pinned && Main.modalCount === 0, 'hover media stole focus');
+    Main.osdWindowManager.showAll(Gio.ThemedIcon.new('audio-volume-high-symbolic'), null, 0.7, 1);
+    check(tag() === 'media' && !state().passing, 'OSD interrupted hover');
     const scrub = box(mappedByClass('di-scrub'));
-    const scrubY = scrub.y + scrub.height / 2;
-    await input.move(scrub.x + scrub.width * 0.25, scrubY);
+    const y = scrub.y + scrub.height / 2;
+    await input.move(scrub.x + scrub.width / 4, y);
     await input.button(Clutter.BUTTON_PRIMARY, true);
-    await input.move(scrub.x + scrub.width * 0.75, scrubY);
+    await input.move(scrub.x + scrub.width * 0.75, y);
+    await capture('08b-scrub', cardCrop());
+    await input.button(Clutter.BUTTON_PRIMARY, false);
+    const fraction = state().media.positionUs / state().media.lengthUs;
+    check(Math.abs(fraction - 0.75) < 0.02 && !state().held, `scrub ended at ${fraction}`);
+    await input.move(scrub.x + scrub.width / 2, y);
+    await input.button(Clutter.BUTTON_PRIMARY, true);
+    await input.move(...away);
+    await Scripting.sleep(450);
+    check(tag() === 'media' && state().held, 'outside scrub was cancelled too soon');
+    await input.button(Clutter.BUTTON_PRIMARY, false);
+    check(!state().held && state().closeAt !== null, 'outside scrub lost leave grace');
+    await Scripting.sleep(90);
+    await input.move(960, 0);
+    check(tag() === 'media', 'reentry lost hover');
+    await input.key(Clutter.KEY_Escape);
+    check(tag() === 'compact-media', 'hover Escape failed');
+    await input.move(...away);
+    await input.move(960, 0);
+    await Scripting.sleep(155);
+    const beforeGuard = state().media.positionUs;
+    await input.move(scrub.x + scrub.width / 2, y);
+    await input.button(Clutter.BUTTON_PRIMARY, true);
     await input.button(Clutter.BUTTON_PRIMARY, false);
     await settle();
-    const fraction = state().media.positionUs / state().media.lengthUs;
-    check(Math.abs(fraction - 0.75) < 0.02, `pointer: scrub drag ended at ${fraction}`);
-    check(faceTag() === 'media', `pointer: scrubbing closed the card (${faceTag()})`);
-    await input.click(...centerOf(mappedByName('Close')));
-    check(faceTag() === 'compact', `pointer: close button left ${faceTag()}`);
-
+    check(state().pinned && Main.modalCount === 1 && state().media.positionUs === beforeGuard,
+        'click-through guard did not pin media');
+    await input.key(Clutter.KEY_Tab);
+    const focus = global.stage.get_key_focus();
+    check(focus && focus !== islandRoot() && islandRoot().contains(focus), 'Tab missed controls');
+    await input.click(...away);
+    check(tag() === 'compact-media' && Main.modalCount === 0, 'outside click did not release modal');
     touch({ tag: 'timer', action: 'start', minutes: 25 });
     await settle();
-    await input.move(...centerOf(mappedByClass('di-wing-trail')));
+    await input.move(1020, 0);
+    await settle();
+    await shoot('09-expanded-timer', 'utility', cardCrop());
     const before = state().countdown.endsAt;
-    await input.scroll(Clutter.ScrollDirection.UP);
-    const wound = state().countdown.endsAt - before;
-    check(Math.abs(wound - 60000) < 1500, `pointer: scroll up wound ${wound}ms`);
-    await input.scroll(Clutter.ScrollDirection.DOWN);
-    check(Math.abs(state().countdown.endsAt - before) < 1500, 'pointer: scroll down did not unwind');
-
-    await input.click(...centerOf(mappedByClass('di-wing-trail')));
-    check(faceTag() === 'countdown', `pointer: trail click gave ${faceTag()}`);
+    await input.scroll(UP);
+    check(state().countdown.endsAt === before + 60000, 'wheel up did not add a minute');
+    await input.scroll(DOWN);
+    check(state().countdown.endsAt === before, 'wheel down did not remove a minute');
     await input.click(...centerOf(mappedByName('Pause')));
-    check(state().countdown?.tag === 'paused', 'pointer: Pause did not pause');
+    check(state().countdown?.tag === 'paused', 'Pause failed');
     await input.click(...centerOf(mappedByName('Resume')));
-    check(state().countdown?.tag === 'running', 'pointer: Resume did not resume');
-
-    await input.click(...centerOf(mappedByClass('di-clock')));
-    check(dateMenu().menu.isOpen, 'pointer: mirrored clock did not open the calendar');
-    check(Main.modalCount === 1, `pointer: modal count ${Main.modalCount} with calendar open`);
-    dateMenu().menu.close();
-    await settle();
-
-    await reset();
-    sense({ tag: 'notice', id: 'hover', title: 'Hover', body: 'Held open', tone: 'neutral', dwellMs: 1200 });
-    await settle();
-    await input.move(...centerOf(mappedByClass('di-notice-text')));
-    await settle(1800);
-    check(faceTag() === 'notice', 'pointer: hovering did not hold the notice');
+    check(state().countdown?.tag === 'running', 'Resume failed');
+    const running = state().countdown.endsAt;
+    await input.flick(-6);
+    check(tag() === 'media' && !state().pinned, `flick left opened ${tag()}`);
+    await input.scroll(UP);
+    check(tag() === 'media' && state().countdown.endsAt === running, 'wheel on media changed the timer');
+    await input.click(960, 0);
+    await input.click(960, 0, Clutter.BUTTON_SECONDARY);
+    check(dateMenu().menu.isOpen && Main.modalCount === 1 && !state().open, 'calendar grab transfer');
+    await capture('08c-calendar', { width: 960, height: 540 });
+    await input.key(Clutter.KEY_Escape);
     await input.move(...away);
-    await settle(1800);
-    check(faceTag() === 'rest', `pointer: notice stayed after leave (${faceTag()})`);
     await reset();
+}
+
+async function checkForeignModal(input) {
+    await hoverPage(input, 'clock');
+    const foreign = new St.Widget({ reactive: true, width: 200, height: 100, x: 100, y: 600 });
+    Main.layoutManager.uiGroup.add_child(foreign);
+    const modal = Main.pushModal(foreign);
+    await input.move(300, 650);
+    Main.popModal(modal);
+    foreign.destroy();
+    await settle(900);
+    check(tag() === 'idle' && !state().hovered, `card stuck on ${tag()} after a foreign modal`);
+}
+
+async function checkCarousel(input) {
+    const desktop = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    desktop.set_string('clock-format', '12h');
+    await input.move(960, 0);
+    await settle(500);
+    await shoot('16-time-home', 'clock', cardCrop());
+    const text = name => mappedByClass(name)?.text;
+    check(/^\d{1,2}.\d{2}$/u.test(text('di-clock')) && /\S/u.test(text('di-clock-period')),
+        `12-hour time is ${text('di-clock')} ${text('di-clock-period')}`);
+    check(/^\w+, \w+ \d{1,2}$/u.test(text('di-date')), `date is ${text('di-date')}`);
+    desktop.set_string('clock-format', '24h');
+    await shoot('16b-time-24h', 'clock', cardCrop());
+    check(/^\d{2}.\d{2}$/u.test(text('di-clock')) && !mappedByClass('di-clock-period'), '24-hour time');
+
+    const visited = [];
+    const bounds = JSON.stringify(controller().getLayout());
+    for (const dx of [-6, -6, 6, 6, 6, 6, 6]) {
+        await input.flick(dx);
+        visited.push(tag());
+        check(JSON.stringify(controller().getLayout()) === bounds, `${tag()} moved the card`);
+    }
+    check(visited.join() === 'apps,apps,clock,media,utility,settings,settings', `flicks visited ${visited}`);
+    check(!state().pinned && Main.modalCount === 0, 'swiping took a grab');
+    await input.flick(-6, 0, 60);
+    check(tag() === 'utility', `one long flick landed on ${tag()}`);
+    await input.scroll(LEFT);
+    await shoot('08d-nothing-playing', 'media', cardCrop());
+
+    await settle(300);
+    input.move(960, 60);
+    touch({ tag: 'swipe', step: -1 });
+    await Scripting.sleep(50);
+    const moving = slidingCards();
+    check(moving.length === 2 && moving.some(actor => actor.translation_x < 0) &&
+        moving.some(actor => actor.translation_x > 0), `slide moved ${moving.length} pages`);
+    await capture('20-swipe-050', cardCrop());
+    await settle();
+    check(findAll(islandRoot(), actor => hasClass(actor, 'di-card') && actor.visible).length === 1,
+        'the outgoing page stayed visible');
+
+    await input.click(960, 8);
+    check(state().pinned && tag() === 'clock', 'click did not pin Time & Date');
+    await input.key(Clutter.KEY_Right);
+    await input.key(Clutter.KEY_Right);
+    check(tag() === 'utility' && state().pinned, `arrow keys landed on ${tag()}`);
+    await input.key(Clutter.KEY_Tab);
+    await input.key(Clutter.KEY_Return);
+    check(state().countdown?.tag === 'running', 'keyboard did not start the first preset');
+    check(global.stage.get_key_focus() === islandRoot(), 'hidden preset kept keyboard focus');
+    await input.key(Clutter.KEY_Tab);
+    const focus = global.stage.get_key_focus();
+    check(focus?.accessible_name === 'Pause', `Tab reached ${focus?.accessible_name} after focus was lost`);
+    touch({ tag: 'timer', action: 'stop' });
+    await input.key(Clutter.KEY_Escape);
+    await input.move(...away);
+    await reset();
+}
+
+async function checkUtility(input) {
+    const settings = extensionObject().stateObj.getSettings();
+    await hoverPage(input, 'settings');
+    await shoot('19-settings-timer', 'settings', cardCrop());
+    await input.click(...centerOf(mappedByName('To-Do')));
+    check(settings.get_string('utility-widget') === 'todo', 'To-Do was not persisted');
+    await input.move(960, 60);
+    await shoot('19b-settings-todo', 'settings', cardCrop());
+
+    await input.scroll(LEFT);
+    await shoot('17-todo-empty', 'utility', cardCrop());
+    await input.click(...centerOf(mappedByName('Add task')));
+    check(state().pinned && Main.modalCount === 1, 'the task entry did not pin the card');
+    const entry = mappedByClass('di-entry');
+    check(global.stage.get_key_focus() === entry.clutter_text, 'the task entry has no keyboard focus');
+    for (const task of ['Buy oat milk', 'Reply to the landlord', 'Book train tickets']) {
+        await input.type(task);
+        await input.key(Clutter.KEY_Return);
+    }
+    await input.type('Water the plants');
+    await input.key(Clutter.KEY_Left);
+    check(tag() === 'utility' && entry.text === 'Water the plants', 'arrow key left the task entry');
+    await shoot('17b-todo-typing', 'utility', cardCrop());
+    await input.key(Clutter.KEY_Return);
+    check(state().todos.length === 4 && entry.text === '', `tasks: ${JSON.stringify(state().todos)}`);
+    await input.click(...centerOf(mappedByName('Buy oat milk')));
+    check(state().todos[0].done && JSON.parse(settings.get_string('todo-items'))[0].done, 'toggle was not persisted');
+    await input.move(960, 8);
+    await shoot('17c-todo-list', 'utility', cardCrop());
+    const rows = findAll(islandRoot(), actor => hasClass(actor, 'di-list-row') && actor.mapped).map(box);
+    const footer = box(entry);
+    check(rows.length === 4 && rows.every((row, index) => row.y + row.height <= (rows[index + 1] ?? footer).y),
+        'to-do rows overlap');
+    await input.click(...centerOf(mappedByName('Clear done')));
+    check(state().todos.length === 3 && !mappedByName('Clear done'), 'Clear done failed');
+    await input.key(Clutter.KEY_Escape);
+    settings.reset('todo-items');
+
+    await hoverPage(input, 'settings');
+    await input.click(...centerOf(mappedByName('Clipboard')));
+    await input.move(960, 60);
+    await shoot('19c-settings-clipboard', 'settings', cardCrop());
+    await input.scroll(LEFT);
+    await shoot('18-clipboard-empty', 'utility', cardCrop());
+    const clipboard = St.Clipboard.get_default();
+    const copy = async text => {
+        clipboard.set_text(St.ClipboardType.CLIPBOARD, text);
+        await settle(120);
+    };
+    const texts = ['first', 'https://extensions.gnome.org', 'sudo dnf upgrade --refresh',
+        'Meeting moved to Thursday\nat 14:30', '#51A2DA', `A long paragraph ${'that keeps going '.repeat(40)}`];
+    for (const text of texts)
+        await copy(text);
+    check(state().clips.length === 5, `clipboard kept ${state().clips.length} entries`);
+    const exposed = JSON.stringify(controller().getState()) + JSON.stringify(controller().getFace());
+    check(!exposed.includes('Thursday'), 'clipboard text leaked into the reported state');
+    await shoot('18b-clipboard-history', 'utility', cardCrop());
+    const names = () => findAll(islandRoot(), actor => hasClass(actor, 'di-list-row') && actor.mapped)
+        .map(actor => actor.accessible_name);
+    check(names().length === 5 && !names().includes('Copy first'), `clipboard rows: ${names()}`);
+    await input.click(...centerOf(mappedByName('Copy sudo dnf upgrade --refresh')));
+    const pasted = await new Promise(resolve =>
+        clipboard.get_text(St.ClipboardType.CLIPBOARD, (_clipboard, text) => resolve(text)));
+    check(pasted === texts[2] && names()[0] === `Copy ${texts[2]}` && names().length === 5, 'copy back failed');
+    clipboard.get_mimetypes = () => ['text/plain', 'x-kde-passwordManagerHint'];
+    await copy('hunter2');
+    delete clipboard.get_mimetypes;
+    check(!names().includes('Copy hunter2'), 'a password manager secret was recorded');
+    await input.click(...centerOf(mappedByName('Clear')));
+    check(state().clips.length === 0 && !names().length, 'Clear kept entries');
+    await input.scroll(RIGHT);
+    await input.click(...centerOf(mappedByName('Timer')));
+    check(settings.get_string('utility-widget') === 'timer', 'Timer was not restored');
+    await copy('not recorded');
+    check(state().clips.length === 0, 'the clipboard was watched while its page was off');
+    await input.move(...away);
+    await reset();
+}
+
+async function checkElapsedOverPinned() {
+    touch({ tag: 'open', kind: 'media' });
+    await settle();
+    check(Main.modalCount === 1, 'pinned media has no grab');
+    sense({ tag: 'countdown', countdown: { tag: 'running', endsAt: controller().now() + 300 } });
+    await Scripting.sleep(500);
+    check(tag() === 'elapsed' && Main.modalCount === 0 && !state().open, 'elapsed left the pinned page underneath');
+    touch({ tag: 'dismiss' });
+    clearMessages();
+    await settle();
+    check(Main.modalCount === 0 && !state().open, 'dismissing elapsed took the keyboard back');
+}
+
+async function checkSecondPrimary() {
+    const call = (method, parameters) => new Promise((resolve, reject) => Gio.DBus.session.call(
+        'org.gnome.Mutter.DisplayConfig', '/org/gnome/Mutter/DisplayConfig', 'org.gnome.Mutter.DisplayConfig',
+        method, parameters, null, Gio.DBusCallFlags.NONE, -1, null, (connection, result) => {
+            try {
+                resolve(connection.call_finish(result));
+            } catch (error) {
+                reject(error);
+            }
+        }));
+    const [serial, monitors] = (await call('GetCurrentState', null)).recursiveUnpack();
+    const [[[first], [[firstMode]]], [[second], [[secondMode]]]] = monitors;
+    const width = Main.layoutManager.monitors[0].width;
+    await call('ApplyMonitorsConfig', new GLib.Variant('(uua(iiduba(ssa{sv}))a{sv})', [serial, 1, [
+        [0, 0, 1, 0, false, [[first, firstMode, {}]]],
+        [width, 0, 1, 0, true, [[second, secondMode, {}]]],
+    ], {}]));
+    await settle(1500);
+    const primary = Main.layoutManager.primaryMonitor;
+    check(primary.x === width, `primary monitor is at ${primary.x}`);
+    const setFullscreen = (index, value) => Object.defineProperty(Main.layoutManager.monitors[index],
+        'inFullscreen', { value, configurable: true });
+    const centered = () => Math.abs(box(controller().getHost().getStageContainer()).x + 64 * controller().getMetrics().scaleFactor -
+        primary.x - primary.width / 2) <= 1;
+    setFullscreen(0, true);
+    Main.layoutManager.emit('monitors-changed');
+    await settle();
+    check(islandRoot().mapped && centered(), 'fullscreen on the other monitor hid the island');
+    await toggleExtension(false);
+    await toggleExtension(true);
+    check(islandRoot().mapped && centered() && !state().fullscreen,
+        'enabling beside a fullscreen monitor left the island hidden');
+    setFullscreen(0, false);
+    setFullscreen(1, true);
+    Main.layoutManager.emit('monitors-changed');
+    await settle();
+    check(!islandRoot().mapped && state().fullscreen, 'fullscreen on the primary monitor kept the island');
+    setFullscreen(1, false);
+    Main.layoutManager.emit('monitors-changed');
+    await settle();
+    check(islandRoot().mapped, 'the island did not return after primary fullscreen');
+    note(`primary at ${primary.x} tracks its own fullscreen state`);
 }
 
 function uiChildren() {
@@ -475,7 +833,10 @@ async function checkTeardown(artPath) {
     check(islandCount() === 0, 'teardown: island actor left after disable');
     check(disabledChildren === enabledChildren - 1,
         `teardown: uiGroup has ${disabledChildren} children, expected ${enabledChildren - 1}`);
-    check(dateMenu().container.opacity === 255, 'teardown: stock clock opacity not restored');
+    check(dateMenu().container.opacity === 255 && dateMenu().can_focus, 'teardown: date not restored');
+    const [x, y] = centerOf(dateMenu());
+    check(dateMenu().contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x, y)),
+        'teardown: date still hidden from picking');
     check(Main.modalCount === 0, 'teardown: modal grab survived disable');
     check(!bannersBlocked(), 'teardown: banners stayed blocked');
 
@@ -489,34 +850,84 @@ async function checkTeardown(artPath) {
     check(dateMenu().container.opacity === 255, 'teardown: stock clock opacity wrong after second disable');
 }
 
-async function scenario() {
-    Main.overview.hide();
-    await settle(2000);
-    check(controller() !== null, `extension is not running: ${extensionObject()?.error}`);
-    if (!controller())
-        return;
+async function checkIdle() {
+    const island = controller();
+    const initial = island.getFace();
+    const stage = island.getHost().getStageContainer();
+    let allocations = 0;
+    const handler = stage.connect('notify::allocation', () => allocations++);
+    check(!island.hasWake() && !island.running(), 'idle work already pending');
+    await Scripting.sleep(60000);
+    stage.disconnect(handler);
+    check(initial === island.getFace() && !island.hasWake() && !island.running(),
+        'idle face rendered or scheduled work');
+    check(allocations === 0, `idle allocations: ${allocations}`);
+    note(`60s idle: ${allocations} housing allocations, unchanged face: ${initial === island.getFace()}`);
+}
 
-    const artPath = GLib.build_filenamev([ASSET_DIR, 'cover.png']);
-    drawArt(artPath);
+async function checkControl() {
+    const run = async (...args) => {
+        const command = Gio.Subprocess.new(['bash', GLib.getenv('ISLAND_CLI'), ...args],
+            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+        const [, output, error] = await new Promise((resolve, reject) => {
+            command.communicate_utf8_async(null, null, (process, result) => {
+                try {
+                    resolve(process.communicate_utf8_finish(result));
+                } catch (failure) {
+                    reject(failure);
+                }
+            });
+        });
+        check(command.get_successful() && !output.includes('(false,'), `CLI ${args}: ${output} ${error}`);
+        return output;
+    };
+    const id = 'org.gnome.Nautilus.desktop';
+    await run('pin', 'add', id);
+    check((await run('state')).includes(id), 'CLI pin missing');
+    await run('drag', id);
+    check(tag() === 'drop' && state().drag.action === 'duplicate', 'CLI drag preview');
+    await run('drag');
+    await run('hover', 'enter');
+    await settle();
+    check(tag() === 'clock' && !state().pinned, 'CLI hover');
+    await run('hover', 'leave');
+    await run('open', 'utility');
+    check(tag() === 'utility' && state().pinned, 'CLI open');
+    await run('swipe', 'right');
+    check(tag() === 'settings', 'CLI swipe');
+    await run('pin', 'remove', id);
+    await run('reset');
+    await settle();
+    check(tag() === 'idle' && !state().pinnedApps.length, 'CLI reset');
+}
 
-    await reset();
-    assertRest('01-idle');
-    await capture('01-idle', PILL_CROP);
-
+async function captureActivity(input, artPath) {
     sense({ tag: 'media', media: mediaFixture(artPath) });
-    await shoot('02-compact-media', 'compact');
-    await checkUnread();
+
+    await shoot('02-compact-media', 'compact-media');
+    sense({ tag: 'media', media: mediaFixture(artPath, { playing: false }) });
+    await shoot('02b-paused', 'compact-media');
+    sense({ tag: 'media', media: mediaFixture(artPath, { artUrl: null }) });
+    await shoot('02c-source-icon', 'compact-media');
+    check(mappedByClass('di-art-fallback')?.gicon, 'no source icon fallback');
 
     sense({ tag: 'media', media: null });
     touch({ tag: 'timer', action: 'start', minutes: 25 });
-    await shoot('03-compact-timer', 'compact');
+    await shoot('03-compact-timer', 'compact-timer');
 
     sense({ tag: 'media', media: mediaFixture(artPath) });
-    await shoot('04-split-media-timer', 'compact');
+    await shoot('04-split-media-timer', 'split');
 
     Main.osdWindowManager.showAll(
         Gio.ThemedIcon.new('audio-volume-medium-symbolic'), null, 0.45, 1);
     await shoot('05-osd-volume', 'level');
+    for (const [name, icon] of [
+        ['05b-microphone', 'microphone-sensitivity-high-symbolic'],
+        ['05c-brightness', 'display-brightness-symbolic'],
+    ]) {
+        Main.osdWindowManager.showAll(Gio.ThemedIcon.new(icon), null, 0.72, 1);
+        await shoot(name, 'level');
+    }
     await settle(1600);
 
     sense({ tag: 'status', id: 'power', icon: 'ac-adapter-symbolic', label: 'Charging', figure: '64%', tone: 'positive' });
@@ -527,29 +938,18 @@ async function scenario() {
     await shoot('07-status-bluetooth', 'status');
     touch({ tag: 'dismiss' });
 
-    touch({ tag: 'open', kind: 'media' });
-    await settle();
-    await shoot('08-expanded-media', 'media', cardCrop());
-    touch({ tag: 'close' });
-
-    touch({ tag: 'open', kind: 'countdown' });
-    await settle();
-    await shoot('09-expanded-timer', 'countdown', cardCrop());
-    touch({ tag: 'close' });
-    await settle();
-
-    await checkInteractions();
-
     await reset();
-    assertRest('rest after cards');
     sense({ tag: 'countdown', countdown: { tag: 'running', endsAt: controller().now() + 900 } });
-    await Scripting.sleep(900);
-    await shoot('10-timer-elapsed', 'elapsed');
+    await Scripting.sleep(1150);
+    clearMessages();
+    await shoot('10-timer-elapsed', 'elapsed', { width: 640, height: 72 });
 
+    await input.move(960, 0);
+    check(state().held && !state().openAt, 'elapsed not held');
+    await input.move(...away);
     await reset();
-    touch({ tag: 'open', kind: 'countdown' });
-    await settle();
-    await shoot('09b-timer-presets', 'countdown', cardCrop());
+    touch({ tag: 'open', kind: 'utility' });
+    await shoot('09b-timer-presets', 'utility', cardCrop());
     await reset();
 
     sense({
@@ -563,12 +963,70 @@ async function scenario() {
     });
     await settle();
     await shoot('11-notice', 'notice', cardCrop());
+    await input.move(960, 0);
+    check(state().held && !controller().hasWake(), 'notice scheduled a wake while held');
+    await input.move(...away);
 
     await reset();
-    assertRest('final rest');
-    await checkPointer(artPath);
-    assertRest('after pointer checks');
-    await checkTeardown(artPath);
+}
+
+async function scenario() {
+    Main.overview.hide();
+    await settle(2000);
+    check(controller() !== null, `extension is not running: ${extensionObject()?.error}`);
+    if (!controller())
+        return;
+
+    const artPath = GLib.build_filenamev([ASSET_DIR, 'cover.png']);
+    drawArt(artPath);
+    await reset();
+    const input = createInput();
+    const suite = GLib.getenv('ISLAND_SUITE');
+    if (suite === 'hidpi') {
+        await checkIdle();
+        const context = St.ThemeContext.get_for_stage(global.stage);
+        context.scale_factor = 2;
+        await settle();
+        sense({ tag: 'media', media: mediaFixture(artPath) });
+        await input.move(1280, 0);
+        await settle(900);
+        check(tag() === 'media' && controller().getLayout().width === 720, 'HiDPI card sizing');
+        await capture('14-hidpi-2560x1600', { width: 1024, height: 440 });
+        await input.move(1280, 900);
+        return;
+    }
+    await input.move(...away);
+    assertActive('01-idle', 'idle');
+    check(!controller().hasWake(), 'idle wake');
+    const suites = {
+        async shelf() {
+            check(Main.ctrlAltTabManager._items.some(item => item.root === islandRoot()), 'focus group missing');
+            await capture('01-idle', PILL_CROP);
+            await checkControl();
+            await checkReducedMotion(input);
+            await checkShelf(input);
+        },
+        async activity() {
+            await captureActivity(input, artPath);
+            await checkTeardown(artPath);
+        },
+        async media() {
+            await checkPointer(input, artPath);
+            sense({ tag: 'media', media: mediaFixture(artPath) });
+            await checkElapsedOverPinned();
+        },
+        async pages() {
+            await checkCarousel(input);
+            await checkForeignModal(input);
+        },
+        utility: () => checkUtility(input),
+        monitors: checkSecondPrimary,
+    };
+    await suites[suite]();
+    if (controller()) {
+        await reset();
+        assertActive('final rest', 'idle');
+    }
 }
 
 export async function run() {

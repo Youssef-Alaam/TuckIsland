@@ -1,26 +1,44 @@
 #!/usr/bin/env node
 
-import { existsSync, readFileSync, readdirSync, statSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const STYLESHEET = join(ROOT, 'extension', 'stylesheet.css');
-const PREFS = join(ROOT, 'extension', 'prefs.js');
-const SHELL_DIR = join(ROOT, 'extension', 'shell');
-
 const BANNED_TOKENS = [
+    'Shell\\.BlurEffect',
+    'Clutter\\.ShaderEffect',
+    'add_effect(?:_with_name)?',
+    'set_repeat_count',
+    'repeat[_-]?count',
+    'loop\\s*[:=]\\s*true',
+    'repeat\\s*[:=]\\s*(?:-1|Infinity)',
+    'set_loop',
+    'auto_reverse',
+    'createClock',
+    'clockStyle',
+    'updateClock',
+    'attachUnread',
+    'clockX',
+    'clockWidth',
+    'clockOffsetX',
+    'getClock\\w*',
+    'di-unread',
+    'background-gradient\\w*',
     'linear-gradient',
     'radial-gradient',
     'conic-gradient',
-    'box-shadow',
+    'box-shadow(?!\\s*:\\s*none\\b)',
     'text-shadow',
+    'icon-shadow',
+    'drop-shadow',
+    'font-family',
     'animation-iteration-count',
     'infinite',
     'animate-pulse',
     'animate-ping',
 ];
-const BANNED_PATTERN = new RegExp(`\\b(${BANNED_TOKENS.join('|')})\\b`, 'gi');
+const BANNED_PATTERN = new RegExp(`\\b(?:${BANNED_TOKENS.join('|')})\\b`, 'gi');
 const EMOJI_PATTERN = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{1F1E6}-\u{1F1FF}\u{2B00}-\u{2BFF}]/gu;
 
 function lineAt(text, index) {
@@ -36,7 +54,7 @@ function checkBanned(file, text, violations) {
     BANNED_PATTERN.lastIndex = 0;
     let match = BANNED_PATTERN.exec(text);
     while (match) {
-        violations.push(`${file}:${lineAt(text, match.index)}: banned token "${match[1]}"`);
+        violations.push(`${file}:${lineAt(text, match.index)}: banned token "${match[0]}"`);
         match = BANNED_PATTERN.exec(text);
     }
     EMOJI_PATTERN.lastIndex = 0;
@@ -470,34 +488,14 @@ function checkShellJs(file, text, violations) {
 const violations = [];
 let checked = 0;
 
-if (existsSync(STYLESHEET)) {
+const extension = join(ROOT, 'extension');
+for (const path of readdirSync(extension, { recursive: true }).sort()) {
+    if (!/\.(?:css|js)$/.test(path))
+        continue;
+    const full = join(extension, path);
+    const check = path.endsWith('.css') ? checkCss : checkShellJs;
+    check(relative(ROOT, full), readFileSync(full, 'utf8'), violations);
     checked++;
-    checkCss(relative(ROOT, STYLESHEET), readFileSync(STYLESHEET, 'utf8'), violations);
-}
-
-if (existsSync(PREFS)) {
-    checked++;
-    checkShellJs(relative(ROOT, PREFS), readFileSync(PREFS, 'utf8'), violations);
-}
-
-if (existsSync(SHELL_DIR)) {
-    const entries = readdirSync(SHELL_DIR).sort();
-    for (const entry of entries) {
-        if (!entry.endsWith('.js'))
-            continue;
-        const full = join(SHELL_DIR, entry);
-        let stats;
-        try {
-            stats = statSync(full);
-        }
-        catch (_error) {
-            continue;
-        }
-        if (!stats.isFile())
-            continue;
-        checked++;
-        checkShellJs(relative(ROOT, full), readFileSync(full, 'utf8'), violations);
-    }
 }
 
 if (violations.length > 0) {

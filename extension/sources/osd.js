@@ -36,7 +36,7 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded = () =
         Boolean(icon) &&
         Number.isFinite(level) &&
         settings.get_boolean(ENABLED_KEY) &&
-        !host.isPrimaryFullscreen() &&
+        !host.isHidden() &&
         !host.isCalendarOpen() &&
         !isExpanded();
 

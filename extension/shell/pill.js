@@ -4,9 +4,9 @@ import Pango from 'gi://Pango';
 import St from 'gi://St';
 
 import { clampText, formatClockDuration, formatPercent } from '../core/format.js';
+import { PRESS_SCALE } from '../core/tokens.js';
 
-const BUTTONS = St.ButtonMask.ONE | St.ButtonMask.TWO;
-const SCROLL_STEP = 1;
+const PRESS_MS = 100;
 const TONES = ['positive', 'warning', 'critical'];
 const MAX_TEXT = 120;
 
@@ -26,7 +26,7 @@ export function setText(label, value) {
         label.text = text;
 }
 
-export function setIcon(icon, source, fallback) {
+function setIcon(icon, source, fallback) {
     const value = source || fallback;
     if (typeof value === 'string') {
         if (icon.icon_name !== value)
@@ -36,7 +36,7 @@ export function setIcon(icon, source, fallback) {
     }
 }
 
-export function setTone(actor, tone) {
+function setTone(actor, tone) {
     for (const name of TONES) {
         if (name === tone)
             actor.add_style_class_name(`di-tone-${name}`);
@@ -57,6 +57,21 @@ export function createColumn(styleClass, params = {}) {
     });
 }
 
+export function addPressFeedback(button) {
+    button.set_pivot_point(0.5, 0.5);
+    button.connect('notify::pressed', () => {
+        const scale = button.pressed ? PRESS_SCALE : 1;
+        button.remove_all_transitions();
+        if (St.Settings.get().enable_animations) {
+            button.ease({ scale_x: scale, scale_y: scale, duration: PRESS_MS,
+                mode: Clutter.AnimationMode.EASE_OUT_QUAD });
+        } else {
+            button.set_scale(1, 1);
+        }
+    });
+    return button;
+}
+
 export function createIconButton(iconName, accessibleName, onClick, styleClass = 'di-icon-button') {
     const icon = new St.Icon({ icon_name: iconName, style_class: 'di-icon' });
     const button = new St.Button({
@@ -68,7 +83,7 @@ export function createIconButton(iconName, accessibleName, onClick, styleClass =
         accessible_name: accessibleName,
     });
     button.connect('clicked', onClick);
-    return { button, icon };
+    return { button: addPressFeedback(button), icon };
 }
 
 export function createTextButton(text, styleClass, onClick, accessibleName) {
@@ -81,7 +96,7 @@ export function createTextButton(text, styleClass, onClick, accessibleName) {
         accessible_name: accessibleName ?? text,
     });
     button.connect('clicked', onClick);
-    return button;
+    return addPressFeedback(button);
 }
 
 function localArtUri(url) {
@@ -111,7 +126,8 @@ export function createArt(styleClass) {
     });
     actor.add_child(fallback);
     let current;
-    const update = url => {
+    const update = (url, icon) => {
+        setIcon(fallback, icon, 'audio-x-generic-symbolic');
         if (url === current)
             return;
         current = url;
@@ -124,323 +140,103 @@ export function createArt(styleClass) {
     return { actor, update };
 }
 
-function createWingButton(styleClass, onPress, onMiddle) {
-    const button = new St.Button({
-        style_class: `di-wing ${styleClass}`,
-        button_mask: BUTTONS,
-        can_focus: true,
-        track_hover: true,
-        clip_to_allocation: true,
-    });
-    button.connect('clicked', (_button, clickedButton) => {
-        if (clickedButton === Clutter.BUTTON_MIDDLE)
-            onMiddle();
-        else
-            onPress();
-    });
-    return button;
-}
-
-function placeWings(view, lead, trail, layout) {
-    view.set_size(layout.width, layout.height);
-    lead.set_position(0, 0);
-    lead.set_size(layout.leadWidth, layout.height);
-    trail.set_position(layout.width - layout.trailWidth, 0);
-    trail.set_size(layout.trailWidth, layout.height);
-}
-
-function setSolo(wing, solo) {
-    if (solo)
-        wing.add_style_class_name('di-wing-solo');
-    else
-        wing.remove_style_class_name('di-wing-solo');
-}
-
-function createCompactView(emitGesture) {
-    const view = new St.Widget({ style_class: 'di-view' });
-    const toggle = () => emitGesture({ tag: 'media', action: 'toggle' });
-    let leadTarget = 'lead';
-    let trailTarget = 'trail';
-
-    const lead = createWingButton('di-wing-lead',
-        () => emitGesture({ tag: 'press', target: leadTarget }), toggle);
-    const timerIcon = new St.Icon({ style_class: 'di-icon di-secondary' });
+export function createCompact(apps) {
+    const actor = createRow('di-compact');
     const art = createArt('di-art-compact');
-    const title = createLabel('di-compact-title');
-    const leadBox = createRow('di-wing-content', {
-        x_align: Clutter.ActorAlign.START,
-        x_expand: true,
+    const playback = createRow('di-bars', { y_align: Clutter.ActorAlign.CENTER });
+    [8, 16, 12].forEach(height => {
+        const bar = new St.Widget({ style_class: 'di-bar', y_align: Clutter.ActorAlign.CENTER });
+        bar.set_style(`height: ${height}px;`);
+        playback.add_child(bar);
     });
-    leadBox.add_child(timerIcon);
-    leadBox.add_child(art.actor);
-    leadBox.add_child(title);
-    lead.set_child(leadBox);
-
-    const trail = createWingButton('di-wing-trail',
-        () => emitGesture({ tag: 'press', target: trailTarget }), toggle);
-    const trailIcon = new St.Icon({ style_class: 'di-icon di-secondary' });
+    const pause = new St.Icon({ icon_name: 'media-playback-pause-symbolic', style_class: 'di-icon' });
+    const alarm = new St.Icon({ style_class: 'di-icon' });
     const time = createLabel('di-figure');
-    const trailBox = createRow('di-wing-content-tight', {
-        x_align: Clutter.ActorAlign.END,
-        x_expand: true,
-    });
-    trailBox.add_child(trailIcon);
-    trailBox.add_child(time);
-    trail.set_child(trailBox);
-
-    view.add_child(lead);
-    view.add_child(trail);
-
-    const update = (face, { layout, indicatorWidth }) => {
-        placeWings(view, lead, trail, layout);
-        const media = face.lead;
-        const countdown = face.trail;
-        const timerOnly = !media && Boolean(countdown);
-        const mediaOnly = Boolean(media) && !countdown;
-        const remaining = countdown ? formatClockDuration(countdown.remainingMs) : '';
-        const timerGlyph = countdown?.running ? 'alarm-symbolic' : 'media-playback-pause-symbolic';
-        leadTarget = timerOnly ? 'trail' : 'lead';
-        trailTarget = mediaOnly ? 'lead' : 'trail';
-
-        lead.visible = Boolean(media || countdown);
-        trail.visible = lead.visible;
-        setSolo(lead, timerOnly);
-        setSolo(trail, mediaOnly);
-        leadBox.x_align = timerOnly ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.START;
-        trailBox.x_align = mediaOnly ? Clutter.ActorAlign.CENTER : Clutter.ActorAlign.END;
-        art.actor.visible = title.visible = Boolean(media);
-        timerIcon.visible = timerOnly;
-        trailIcon.visible = !timerOnly;
-        time.visible = Boolean(countdown);
-        trail.set_style(indicatorWidth > 0 ? `padding-left: ${indicatorWidth}px;` : null);
-
-        if (media) {
-            art.update(media.artUrl);
-            const text = clampText(media.title || media.artist || 'Unknown track', MAX_TEXT);
-            setText(title, text);
-            lead.accessible_name = `Now playing ${text}`;
-        }
-        if (timerOnly) {
-            setIcon(timerIcon, timerGlyph);
-            lead.accessible_name = 'Open focus timer';
-        }
+    const space = () => new St.Widget({ x_expand: true });
+    const left = space();
+    const right = space();
+    for (const child of [art.actor, left, playback, pause, right, alarm, time])
+        actor.add_child(child);
+    const update = ({ media, countdown }) => {
+        art.actor.visible = left.visible = Boolean(media);
+        playback.visible = Boolean(media?.playing);
+        pause.visible = Boolean(media && !media.playing);
+        right.visible = Boolean(media && countdown);
+        time.visible = alarm.visible = Boolean(countdown);
+        alarm.x_expand = !media;
+        alarm.x_align = Clutter.ActorAlign.START;
+        if (media)
+            art.update(media.artUrl, apps.resolve(media.desktopId)?.get_app_info()?.get_icon());
         if (countdown) {
-            setIcon(trailIcon, timerGlyph);
-            setText(time, remaining);
-            trail.accessible_name = `Focus timer ${remaining}`;
-        } else if (media) {
-            setIcon(trailIcon, media.playing
-                ? 'media-playback-start-symbolic'
-                : 'media-playback-pause-symbolic');
-            trail.accessible_name = 'Open media controls';
+            alarm.icon_name = countdown.running ? 'alarm-symbolic' : 'media-playback-pause-symbolic';
+            setText(time, formatClockDuration(countdown.remainingMs));
         }
     };
-
-    return { actor: view, update };
+    return { actor, update };
 }
 
-function createPassiveWings() {
-    const view = new St.Widget({ style_class: 'di-view' });
-    const lead = createRow('di-passive-lead', { clip_to_allocation: true });
-    const trail = createRow('di-passive-trail', { clip_to_allocation: true });
-    view.add_child(lead);
-    view.add_child(trail);
-    return { view, lead, trail };
-}
-
-function createIconText(lead) {
+export function createFeedback(emit) {
+    const actor = createRow('di-feedback');
     const icon = new St.Icon({ style_class: 'di-icon', y_align: Clutter.ActorAlign.CENTER });
-    const label = createLabel('di-wing-label');
-    const box = createRow('di-wing-content', {
-        x_align: Clutter.ActorAlign.START,
-        x_expand: true,
-    });
-    box.add_child(icon);
-    box.add_child(label);
-    lead.add_child(box);
-    return { icon, label };
-}
-
-function createLevelView() {
-    const { view, lead, trail } = createPassiveWings();
-    const { icon, label } = createIconText(lead);
-    label.add_style_class_name('di-figure');
-
-    const track = new St.Widget({
-        style_class: 'di-level-track',
-        x_align: Clutter.ActorAlign.END,
-        x_expand: true,
-        y_align: Clutter.ActorAlign.CENTER,
-    });
-    const fill = new St.Widget({ style_class: 'di-level-fill' });
-    fill.add_constraint(new Clutter.BindConstraint({
-        source: track,
-        coordinate: Clutter.BindCoordinate.SIZE,
-    }));
-    track.add_child(fill);
-    trail.add_child(track);
-
-    const update = (face, { layout }) => {
-        placeWings(view, lead, trail, layout);
-        setIcon(icon, face.icon, 'audio-volume-high-symbolic');
-        const value = Number.isFinite(face.value) ? Math.max(0, face.value) : 0;
-        const maxLevel = face.maxLevel > 0 ? face.maxLevel : 1;
-        const over = value > 1;
-        setText(label, over ? `${Math.round(value * 100)}%` : formatPercent(value));
-        fill.scale_x = Math.min(1, value / maxLevel);
-        if (over)
-            fill.add_style_class_name('di-level-over');
-        else
-            fill.remove_style_class_name('di-level-over');
-        view.accessible_name = `${face.label || 'Level'} ${label.text}`;
-    };
-
-    return { actor: view, update };
-}
-
-function createStatusView() {
-    const { view, lead, trail } = createPassiveWings();
-    const { icon, label } = createIconText(lead);
-    const figure = createLabel('di-figure', {
-        x_align: Clutter.ActorAlign.END,
-        x_expand: true,
-    });
-    trail.add_child(figure);
-
-    const update = (face, { layout }) => {
-        placeWings(view, lead, trail, layout);
-        setIcon(icon, face.icon, 'dialog-information-symbolic');
-        setText(label, clampText(face.label, MAX_TEXT));
-        setText(figure, face.figure);
-        setTone(icon, face.tone);
-        setTone(figure, face.tone);
-        view.accessible_name = [label.text, figure.text].filter(Boolean).join(' ');
-    };
-
-    return { actor: view, update };
-}
-
-function createElapsedView(emitGesture) {
-    const { view, lead, trail } = createPassiveWings();
-    const { icon, label } = createIconText(lead);
-    icon.icon_name = 'alarm-symbolic';
-    setTone(icon, 'warning');
-    label.text = 'Focus done';
-    view.accessible_name = 'Focus timer finished';
-    const dismiss = createTextButton('Dismiss', 'di-button di-button-small',
-        () => emitGesture({ tag: 'dismiss' }), 'Dismiss focus timer alert');
-    lead.add_style_class_name('di-passive-snug');
-    trail.add_style_class_name('di-passive-action');
-    dismiss.x_align = Clutter.ActorAlign.END;
-    dismiss.x_expand = true;
-    trail.add_child(dismiss);
-
-    const update = (_face, { layout }) => {
-        placeWings(view, lead, trail, layout);
-    };
-
-    return { actor: view, update };
-}
-
-function createNoticeView(emitGesture) {
-    const view = createColumn('di-view di-notice');
-    const icon = new St.Icon({ style_class: 'di-icon', y_align: Clutter.ActorAlign.CENTER });
-    const header = createRow('di-card-header');
-    header.add_child(icon);
-    header.add_child(new St.Widget({ x_expand: true }));
-    header.add_child(createIconButton('window-close-symbolic', 'Dismiss',
-        () => emitGesture({ tag: 'dismiss' }), 'di-icon-button di-icon-button-small').button);
-
-    const title = createLabel('di-notice-title');
-    const body = createLabel('di-notice-body');
-    const text = createColumn('di-notice-text', {
-        y_expand: true,
-        y_align: Clutter.ActorAlign.CENTER,
-    });
+    const text = createColumn('di-text', { y_align: Clutter.ActorAlign.CENTER, x_expand: true });
+    const title = createLabel('di-title');
+    const detail = createLabel('di-secondary');
     text.add_child(title);
-    text.add_child(body);
-
-    view.add_child(header);
-    view.add_child(text);
-
-    const update = (face, { layout, headerHeight }) => {
-        view.set_size(layout.width, layout.height);
-        header.height = headerHeight;
-        setIcon(icon, face.icon, 'dialog-information-symbolic');
-        setTone(icon, face.tone);
-        setText(title, clampText(face.title, MAX_TEXT));
-        const detail = clampText(face.body, MAX_TEXT);
-        setText(body, detail);
-        body.visible = detail.length > 0;
-        view.accessible_name = [title.text, detail].filter(Boolean).join(', ');
+    text.add_child(detail);
+    const track = new St.Widget({ style_class: 'di-scrub-track', x_expand: true,
+        y_align: Clutter.ActorAlign.CENTER });
+    const fill = new St.Widget({ style_class: 'di-scrub-fill' });
+    fill.add_constraint(new Clutter.BindConstraint({ source: track, coordinate: Clutter.BindCoordinate.SIZE }));
+    track.add_child(fill);
+    const figure = createLabel('di-figure');
+    const dismiss = createIconButton('window-close-symbolic', 'Dismiss',
+        () => emit({ tag: 'dismiss' })).button;
+    for (const child of [icon, text, track, figure, dismiss])
+        actor.add_child(child);
+    const update = face => {
+        const level = face.tag === 'level';
+        const elapsed = face.tag === 'elapsed';
+        setIcon(icon, face.icon, elapsed ? 'alarm-symbolic' : 'dialog-information-symbolic');
+        setTone(icon, elapsed ? 'warning' : face.tone);
+        setTone(figure, face.tone);
+        track.visible = level;
+        text.visible = !level;
+        figure.visible = level || Boolean(face.figure);
+        dismiss.visible = elapsed || face.tag === 'notice';
+        setText(title, clampText(face.title || face.label, MAX_TEXT));
+        setText(detail, clampText(face.body || face.detail, MAX_TEXT));
+        detail.visible = Boolean(detail.text);
+        if (level) {
+            fill.scale_x = face.percent / 100;
+            setText(figure, face.value > 1 ? `${Math.round(face.value * 100)}%` : formatPercent(face.value));
+            setTone(fill, face.value > 1 ? 'warning' : null);
+        } else {
+            setText(figure, face.figure);
+        }
+        actor.accessible_name = [face.label || face.title, detail.text, figure.text].filter(Boolean).join(' ');
     };
-
-    return { actor: view, update };
+    return { actor, update };
 }
 
-export function createPillViews({ emitGesture }) {
-    return {
-        compact: createCompactView(emitGesture),
-        level: createLevelView(),
-        status: createStatusView(),
-        elapsed: createElapsedView(emitGesture),
-        notice: createNoticeView(emitGesture),
-    };
-}
-
-export function createClock({ emitGesture }) {
-    const label = new St.Label({
-        style_class: 'di-clock-label',
+export function createDots(pages) {
+    const row = createRow('di-dots', {
+        x_expand: true,
         x_align: Clutter.ActorAlign.CENTER,
-        y_align: Clutter.ActorAlign.CENTER,
+        y_align: Clutter.ActorAlign.START,
     });
-    label.clutter_text.ellipsize = Pango.EllipsizeMode.NONE;
-    const button = createWingButton('di-clock',
-        () => emitGesture({ tag: 'press', target: 'clock' }),
-        () => emitGesture({ tag: 'media', action: 'toggle' }));
-    button.clip_to_allocation = false;
-    button.set_child(label);
-
-    const dot = new St.Icon({
-        style_class: 'di-unread',
-        icon_name: 'message-indicator-symbolic',
-        visible: false,
+    const dots = pages.map(() => {
+        const dot = new St.Widget({ style_class: 'di-dot' });
+        row.add_child(dot);
+        return dot;
     });
-
-    let styleKey = '';
-    const update = (text, style) => {
-        setText(label, text);
-        button.accessible_name = text;
-        if (style.label !== styleKey) {
-            styleKey = style.label;
-            label.set_style(style.label);
-            dot.set_style(style.dot);
-        }
+    const actor = new St.Bin({ style_class: 'di-pager', child: row, visible: false });
+    const update = page => {
+        dots.forEach((dot, index) => {
+            if (index === page)
+                dot.add_style_pseudo_class('selected');
+            else
+                dot.remove_style_pseudo_class('selected');
+        });
     };
-
-    return { button, dot, update };
-}
-
-export function createScrollWinder(emitGesture) {
-    let accumulated = 0;
-    const emit = direction => emitGesture({ tag: 'wind', minutes: direction * SCROLL_STEP });
-    return event => {
-        if (event.get_flags() & Clutter.EventFlags.FLAG_POINTER_EMULATED)
-            return Clutter.EVENT_STOP;
-        const direction = event.get_scroll_direction();
-        if (direction === Clutter.ScrollDirection.UP) {
-            emit(1);
-        } else if (direction === Clutter.ScrollDirection.DOWN) {
-            emit(-1);
-        } else if (direction === Clutter.ScrollDirection.SMOOTH) {
-            const [, dy] = event.get_scroll_delta();
-            accumulated -= dy;
-            while (Math.abs(accumulated) >= 1) {
-                const sign = Math.sign(accumulated);
-                accumulated -= sign;
-                emit(sign);
-            }
-        }
-        return Clutter.EVENT_STOP;
-    };
+    return { actor, update };
 }

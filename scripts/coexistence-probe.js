@@ -7,6 +7,7 @@ import St from 'gi://St';
 import Cairo from 'cairo';
 
 import { ExtensionState } from 'resource:///org/gnome/shell/misc/extensionUtils.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
@@ -131,6 +132,7 @@ function fillIsland(artUrl) {
         tag: 'media',
         media: {
             id: 'fixture-track',
+            desktopId: 'org.gnome.Decibels.desktop',
             title: 'Northern Line',
             artist: 'Hollow Coast',
             artUrl,
@@ -165,27 +167,25 @@ function createKeyboard() {
 function checkIsland(name, tag) {
     const island = controller();
     const stage = island.getHost().getStageContainer();
-    const card = tag === 'media' || tag === 'countdown';
+    const card = tag === 'media';
     check(faceTag() === tag, `${name}: face is ${faceTag()}, expected ${tag}`);
     check(stage.mapped && stage.opacity === 255, `${name}: island is not shown`);
     check(dateMenu().container.opacity === 0, `${name}: stock clock shows through the island`);
     check(Main.modalCount === (card ? 1 : 0), `${name}: modal count is ${Main.modalCount}`);
     check(bannersBlocked() === card, `${name}: banner blocking should be ${card}`);
 
-    const bounds = box(islandRoot());
+    const bounds = box(stage);
     const layout = island.getLayout();
     for (const key of ['x', 'y', 'width', 'height']) {
         check(Math.abs(bounds[key] - layout[key]) <= 1,
             `${name}: ${key} is ${bounds[key]}, layout wants ${layout[key]}`);
     }
 
-    const clock = box(byStyleClass(islandRoot(), 'di-clock'));
-    const stock = box(dateMenu()._clockDisplay);
-    const drift = clock.x + clock.width / 2 - (stock.x + stock.width / 2);
-    const rise = clock.y + clock.height / 2 - (stock.y + stock.height / 2);
-    check(Math.abs(drift) <= 1 && Math.abs(rise) <= 1,
-        `${name}: clock is off by ${drift}px, ${rise}px`);
-    note(`${name}: clock offset ${drift.toFixed(2)}px, ${rise.toFixed(2)}px`);
+    const monitor = Main.layoutManager.primaryMonitor;
+    const drift = bounds.x + bounds.width / 2 - monitor.x - monitor.width / 2;
+    check(Math.abs(drift) <= 1 && bounds.y === monitor.y + 2, `${name}: incorrect center or inset`);
+    check(!dateMenu().can_focus, `${name}: invisible date button has focus`);
+    note(`${name}: center offset ${drift.toFixed(2)}px`);
 }
 
 function checkBlurActive(name) {
@@ -224,8 +224,8 @@ async function captureCard() {
 async function checkRendering() {
     await settle();
     checkBlurActive('split pill');
-    checkIsland('split pill', 'compact');
-    for (const name of ['di-wing-lead', 'di-wing-trail'])
+    checkIsland('split pill', 'split');
+    for (const name of ['di-bars', 'di-figure'])
         check(byStyleClass(islandRoot(), name)?.mapped, `split pill: ${name} is missing`);
 
     touch({ tag: 'open', kind: 'media' });
@@ -236,7 +236,7 @@ async function checkRendering() {
         await captureCard();
     touch({ tag: 'close' });
     await settle();
-    checkIsland('closed card', 'compact');
+    checkIsland('closed card', 'split');
 }
 
 const findClient = () => global.get_window_actors()
@@ -275,24 +275,52 @@ async function checkFullscreen(press) {
 
         for (const attempt of [1, 2]) {
             const name = `fullscreen shortcut ${attempt}`;
-            sense({ tag: 'status', id: 'marker', icon: 'ac-adapter-symbolic', label: 'Marker', tone: 'neutral' });
-            check(faceTag() === 'status', `${name}: marker status was not accepted`);
             await shortcut();
-            check(controller().getState().passing === null, `${name}: the shortcut did not reach the island`);
+            Main.osdWindowManager.showAll(Gio.ThemedIcon.new('audio-volume-high-symbolic'), null, 0.5, 1);
+            check(faceTag() === 'split' && controller().getState().fullscreen, `${name}: OSD interception`);
             await settle();
             checkCovered(name);
         }
 
+        const source = MessageTray.getSystemSource();
+        let critical = 0;
+        const watch = source.connect('notification-added', (_source, notification) => {
+            if (notification.urgency === MessageTray.Urgency.CRITICAL && notification.title === 'Time is up')
+                critical++;
+        });
+        sense({ tag: 'countdown', countdown: { tag: 'running', endsAt: controller().now() + 2400 } });
+        const sleeping = controller().getFace();
+        await Scripting.sleep(1600);
+        check(sleeping === controller().getFace(), 'fullscreen countdown repainted before deadline');
+        await settle(1200);
+        check(critical === 1 && !controller().getState().countdown, 'fullscreen timer completion');
+        source.disconnect(watch);
+        source.destroy();
+        touch({ tag: 'timer', action: 'start', minutes: 25 });
+        checkCovered('after fullscreen timer');
+        note(`fullscreen critical notifications: ${critical}`);
+
+        Main.overview.show();
+        await settle(1000);
+        check(inFullscreen() && islandRoot().mapped && !controller().getState().fullscreen,
+            'overview over fullscreen: island is hidden or asleep');
+        const shown = controller().getFace().countdown?.remainingMs;
+        await Scripting.sleep(1300);
+        check(controller().getFace().countdown?.remainingMs < shown, 'overview over fullscreen: timer is frozen');
+        Main.overview.hide();
+        await settle(1000);
+        checkCovered('fullscreen after overview');
+
         findClient().unmake_fullscreen();
         await waitFor(() => !inFullscreen(), 'the client leaves fullscreen');
         await settle();
-        checkIsland('left fullscreen', 'compact');
+        checkIsland('left fullscreen', 'split');
         await shortcut();
         await settle();
         checkIsland('card after fullscreen', 'media');
         await shortcut();
         await settle();
-        checkIsland('card closed after fullscreen', 'compact');
+        checkIsland('card closed after fullscreen', 'split');
 
         findClient().make_fullscreen();
         await waitFor(inFullscreen, 'the client is fullscreen again');
@@ -300,7 +328,7 @@ async function checkFullscreen(press) {
         findClient().delete(global.display.get_current_time_roundtrip());
         await waitFor(() => !findClient() && !inFullscreen(), 'the client is gone');
         await settle();
-        checkIsland('fullscreen client closed', 'compact');
+        checkIsland('fullscreen client closed', 'split');
     } finally {
         client.force_exit();
     }
@@ -309,7 +337,6 @@ async function checkFullscreen(press) {
 async function checkCalendar(press) {
     const openers = {
         'calendar shortcut': () => press(Clutter.KEY_Super_L, Clutter.KEY_v),
-        'calendar from island clock': () => touch({ tag: 'press', target: 'clock' }),
     };
     for (const [name, open] of Object.entries(openers)) {
         touch({ tag: 'open', kind: 'media' });
@@ -319,13 +346,13 @@ async function checkCalendar(press) {
         await settle();
         check(dateMenu().menu.isOpen, `${name}: calendar did not open`);
         check(controller().getState().open === null, `${name}: card is still open`);
-        check(!controller().getHost().getStageContainer().visible, `${name}: island covers the calendar`);
-        check(dateMenu().container.opacity === 255,
+        check(islandRoot().mapped && bannersBlocked(), `${name}: calendar lost banner ownership`);
+        check(dateMenu().container.opacity === 0,
             `${name}: stock clock opacity is ${dateMenu().container.opacity}`);
         check(Main.modalCount === 1, `${name}: modal count is ${Main.modalCount} with the calendar open`);
         dateMenu().menu.close();
         await settle();
-        checkIsland(`${name}, closed`, 'compact');
+        checkIsland(`${name}, closed`, 'split');
     }
 }
 
@@ -340,6 +367,8 @@ function countActors() {
 }
 
 function checkRemoved(name) {
+    check(!Main.ctrlAltTabManager._items.some(item => item.name === 'Dynamic Island'), `${name}: focus group leaked`);
+    check(dateMenu().can_focus, `${name}: date focus not restored`);
     check(countActors().islands === 0, `${name}: island actor survived disable`);
     check(dateMenu().container.opacity === 255, `${name}: stock clock was not restored`);
     check(Main.modalCount === 0, `${name}: modal count is ${Main.modalCount}`);
@@ -366,13 +395,13 @@ async function checkStress(artUrl) {
         await enableIsland();
         check(countActors().islands === 1, `${name}: ${countActors().islands} islands after enable`);
         fillIsland(artUrl);
-        touch({ tag: 'open', kind: cycle % 2 ? 'media' : 'countdown' });
+        touch({ tag: 'open', kind: cycle % 2 ? 'media' : 'utility' });
         await Scripting.sleep(MID_ANIMATION_MS);
         if (cycle % 2 === 0) {
             touch({ tag: 'close' });
             await Scripting.sleep(MID_ANIMATION_MS);
         }
-        check(islandRoot().get_transition('width') !== null, `${name}: no animation was running at disable`);
+        check(controller().running(), `${name}: no animation was running at disable`);
         await disableIsland();
         checkRemoved(name);
     }
@@ -385,7 +414,7 @@ async function checkStress(artUrl) {
     await enableIsland();
     fillIsland(artUrl);
     await settle();
-    checkIsland('after stress', 'compact');
+    checkIsland('after stress', 'split');
     checkBlurActive('after stress');
 }
 

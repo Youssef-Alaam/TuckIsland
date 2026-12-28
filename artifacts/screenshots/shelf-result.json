@@ -1,0 +1,15 @@
+{
+  "failures": [],
+  "captured": [
+    "01-idle",
+    "01b-peek",
+    "01c-empty-shelf",
+    "01d-dash-drop",
+    "01e-grid-drop",
+    "01f-duplicate",
+    "01g-shelf-two",
+    "01j-remove",
+    "01h-shelf-four",
+    "01i-full"
+  ]
+}

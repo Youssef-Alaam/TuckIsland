@@ -1,8 +1,13 @@
+import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
+import Gio from 'gi://Gio';
 import St from 'gi://St';
+
+import { formatDateWithCFormatString, formatTime } from 'resource:///org/gnome/shell/misc/dateUtils.js';
 
 import { clampText, formatClockDuration, formatSignedRemaining } from '../core/format.js';
 import {
+    addPressFeedback,
     createArt,
     createColumn,
     createIconButton,
@@ -19,14 +24,7 @@ const PRESET_MINUTES = [5, 25, 50];
 const PRIMARY_PRESET = 25;
 const ADD_MINUTES = 5;
 const MAX_TEXT = 160;
-
-function createHeader(emitGesture) {
-    const header = createRow('di-card-header');
-    header.add_child(new St.Widget({ x_expand: true }));
-    header.add_child(createIconButton('window-close-symbolic', 'Close',
-        () => emitGesture({ tag: 'close' }), 'di-icon-button di-icon-button-small').button);
-    return header;
-}
+const SEGMENTS = [['timer', 'Timer'], ['todo', 'To-Do'], ['clipboard', 'Clipboard']];
 
 function createScrub(emitGesture) {
     const fill = new St.Widget({ style_class: 'di-scrub-fill' });
@@ -81,13 +79,17 @@ function createScrub(emitGesture) {
     };
 
     const endDrag = () => {
-        grab?.dismiss();
+        if (!grab)
+            return;
+        grab.dismiss();
         grab = null;
+        emitGesture({ tag: 'scrub', active: false });
     };
 
     const begin = event => {
         endDrag();
         grab = global.stage.grab(area);
+        emitGesture({ tag: 'scrub', active: true });
         dragUs = positionAt(event);
         show(dragUs);
         return Clutter.EVENT_STOP;
@@ -134,6 +136,10 @@ function createScrub(emitGesture) {
         return Clutter.EVENT_STOP;
     });
     area.connect('destroy', endDrag);
+    area.connect('notify::mapped', () => {
+        if (!area.mapped)
+            endDrag();
+    });
 
     const update = (nextPositionUs, nextLengthUs) => {
         positionUs = nextPositionUs;
@@ -145,9 +151,16 @@ function createScrub(emitGesture) {
     return { actor: row, update, cancel: endDrag };
 }
 
-function createMediaCard(emitGesture) {
-    const view = createColumn('di-view di-card');
-    const header = createHeader(emitGesture);
+export function createMediaCard(emitGesture) {
+    const actor = createColumn('di-card');
+    const empty = createLabel('di-secondary', {
+        text: 'Nothing playing',
+        x_align: Clutter.ActorAlign.CENTER,
+        y_expand: true,
+    });
+    const view = createColumn('di-stack', { y_expand: true });
+    actor.add_child(empty);
+    actor.add_child(view);
 
     const art = createArt('di-art-card');
     const title = createLabel('di-card-title');
@@ -177,40 +190,15 @@ function createMediaCard(emitGesture) {
     transport.add_child(play.button);
     transport.add_child(next.button);
 
-    const timerIcon = new St.Icon({ icon_name: 'alarm-symbolic', style_class: 'di-icon' });
-    const timerLabel = createLabel('di-figure');
-    const timerBox = createRow('di-wing-content-tight');
-    timerBox.add_child(timerIcon);
-    timerBox.add_child(timerLabel);
-    const timer = new St.Button({
-        style_class: 'di-link-button',
-        child: timerBox,
-        can_focus: true,
-        track_hover: true,
-        x_align: Clutter.ActorAlign.END,
-        y_align: Clutter.ActorAlign.CENTER,
-        x_expand: true,
-        accessible_name: 'Open focus timer',
-    });
-    timer.connect('clicked', () => emitGesture({ tag: 'open', kind: 'countdown' }));
-
-    const controls = new St.Widget({
-        style_class: 'di-controls',
-        layout_manager: new Clutter.BinLayout(),
-    });
-    controls.add_child(transport);
-    controls.add_child(timer);
-
-    view.add_child(header);
     view.add_child(content);
     view.add_child(scrub.actor);
     view.add_child(new St.Widget({ y_expand: true }));
-    view.add_child(controls);
+    view.add_child(transport);
 
-    const update = (face, { layout, headerHeight }) => {
-        view.set_size(layout.width, layout.height);
-        header.height = headerHeight;
+    const update = face => {
         const item = face.media ?? {};
+        view.visible = Boolean(face.media);
+        empty.visible = !face.media;
         art.update(item.artUrl);
         setText(title, clampText(item.title || 'Unknown track', MAX_TEXT));
         const performer = clampText(item.artist, MAX_TEXT);
@@ -228,25 +216,15 @@ function createMediaCard(emitGesture) {
             ? 'media-playback-pause-symbolic'
             : 'media-playback-start-symbolic';
         play.button.accessible_name = item.playing ? 'Pause' : 'Play';
-        previous.button.reactive = previous.button.can_focus = Boolean(item.canPrev);
-        next.button.reactive = next.button.can_focus = Boolean(item.canNext);
-        previous.button.opacity = item.canPrev ? 255 : 96;
-        next.button.opacity = item.canNext ? 255 : 96;
-
-        const remaining = face.countdown ? formatClockDuration(face.countdown.remainingMs) : '';
-        setText(timerLabel, remaining);
-        timerLabel.visible = Boolean(face.countdown);
-        timer.accessible_name = face.countdown
-            ? `Show focus timer, ${remaining} left`
-            : 'Open focus timer';
+        previous.button.visible = Boolean(item.canPrev);
+        next.button.visible = Boolean(item.canNext);
     };
 
-    return { actor: view, update, cancel: scrub.cancel };
+    return { actor, update, cancel: scrub.cancel };
 }
 
-function createCountdownCard(emitGesture) {
-    const view = createColumn('di-view di-card');
-    const header = createHeader(emitGesture);
+export function createTimerCard(emitGesture) {
+    const view = createColumn('di-card');
     const figure = createLabel('di-hero', {
         x_align: Clutter.ActorAlign.CENTER,
         y_expand: true,
@@ -258,7 +236,7 @@ function createCountdownCard(emitGesture) {
     const primary = createTextButton('Pause', 'di-button di-button-primary', () => {
         timer(running ? 'pause' : 'resume')();
     });
-    const add = createTextButton(`+${ADD_MINUTES}m`, 'di-button', timer('add', ADD_MINUTES),
+    const add = createTextButton(`+${ADD_MINUTES} min`, 'di-button', timer('add', ADD_MINUTES),
         `Add ${ADD_MINUTES} minutes`);
     const stop = createTextButton('Stop', 'di-button', timer('stop'), 'Stop focus timer');
     const active = createRow('di-button-row', { x_align: Clutter.ActorAlign.CENTER });
@@ -273,14 +251,11 @@ function createCountdownCard(emitGesture) {
             `Start ${minutes} minute focus timer`));
     }
 
-    view.add_child(header);
     view.add_child(figure);
     view.add_child(active);
     view.add_child(presets);
 
-    const update = (face, { layout, headerHeight }) => {
-        view.set_size(layout.width, layout.height);
-        header.height = headerHeight;
+    const update = face => {
         const idle = !(face.remainingMs > 0);
         running = Boolean(face.running);
         setText(figure, idle ? '00:00' : formatClockDuration(face.remainingMs));
@@ -293,9 +268,71 @@ function createCountdownCard(emitGesture) {
     return { actor: view, update };
 }
 
-export function createCardViews({ emitGesture }) {
-    return {
-        media: createMediaCard(emitGesture),
-        countdown: createCountdownCard(emitGesture),
+export function createTimeCard(scope) {
+    const settings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    const actor = createColumn('di-card');
+    const center = createColumn('di-stack', { y_expand: true, y_align: Clutter.ActorAlign.CENTER });
+    const line = createRow('di-clock-row', { x_align: Clutter.ActorAlign.CENTER });
+    const time = createLabel('di-clock');
+    const period = createLabel('di-clock-period', { y_align: Clutter.ActorAlign.END });
+    const date = createLabel('di-date', { x_align: Clutter.ActorAlign.CENTER });
+    line.add_child(time);
+    line.add_child(period);
+    center.add_child(line);
+    center.add_child(date);
+    actor.add_child(center);
+
+    let shown = null;
+    const draw = () => {
+        const twelveHour = settings.get_string('clock-format') === '12h';
+        setText(time, formatTime(shown, { timeOnly: true, ampm: false }).trim());
+        setText(period, twelveHour ? formatDateWithCFormatString(shown, '%p') : '');
+        period.visible = period.text.length > 0;
+        setText(date, formatDateWithCFormatString(shown, '%A, %B %-d'));
     };
+    scope.connect(settings, 'changed::clock-format', () => {
+        if (shown)
+            draw();
+    });
+    const update = ({ minute }) => {
+        shown = new Date(minute);
+        draw();
+    };
+    return { actor, update };
+}
+
+export function createSettingsCard(emitGesture, utility, preferences) {
+    const actor = createColumn('di-card');
+    const heading = createLabel('di-secondary', { text: 'Utility slot' });
+    const segments = createRow('di-segments', { accessible_role: Atk.Role.PANEL, accessible_name: 'Utility slot' });
+    segments.layout_manager.homogeneous = true;
+    const buttons = SEGMENTS.map(([widget, label]) => {
+        const button = new St.Button({
+            style_class: 'di-segment',
+            label,
+            accessible_name: label,
+            accessible_role: Atk.Role.RADIO_BUTTON,
+            can_focus: true,
+            track_hover: true,
+            x_expand: true,
+        });
+        button.connect('clicked', () => utility.choose(widget));
+        segments.add_child(addPressFeedback(button));
+        return [widget, button];
+    });
+    const all = createTextButton('All settings', 'di-button', () => {
+        emitGesture({ tag: 'close' });
+        preferences();
+    });
+    all.x_align = Clutter.ActorAlign.CENTER;
+    const center = createColumn('di-settings', { y_expand: true, y_align: Clutter.ActorAlign.CENTER });
+    center.add_child(heading);
+    center.add_child(segments);
+    center.add_child(all);
+    actor.add_child(center);
+    const update = ({ widget: selected }) => {
+        for (const [widget, button] of buttons)
+            button.checked = widget === selected;
+    };
+    return { actor, update };
 }

@@ -16,6 +16,12 @@ const INTERFACE_XML = `
       <arg type="s" direction="in" name="payload"/>
       <arg type="b" direction="out" name="accepted"/>
     </method>
+    <method name="Pin">
+      <arg type="s" direction="in" name="action"/>
+      <arg type="s" direction="in" name="id"/>
+      <arg type="i" direction="in" name="index"/>
+      <arg type="b" direction="out" name="changed"/>
+    </method>
     <method name="StartTimer">
       <arg type="i" direction="in" name="minutes"/>
       <arg type="b" direction="out" name="accepted"/>
@@ -30,6 +36,8 @@ const INTERFACE_XML = `
 </node>
 `;
 
+const OWNED_SIGNALS = new Set(['pins', 'utility', 'todos', 'clips']);
+
 function parseObject(payload) {
     try {
         const parsed = JSON.parse(payload);
@@ -42,7 +50,7 @@ function parseObject(payload) {
     }
 }
 
-export function attachControl({ scope, dispatch, getState, getFace, getLayout }) {
+export function attachControl({ scope, apps, dispatch, getState, getFace, getLayout }) {
     const implementation = {
         GetState() {
             return JSON.stringify({
@@ -53,7 +61,7 @@ export function attachControl({ scope, dispatch, getState, getFace, getLayout })
         },
         EmitSignal(payload) {
             const signal = parseObject(payload);
-            if (!signal)
+            if (!signal || OWNED_SIGNALS.has(signal.tag))
                 return false;
             dispatch({ type: 'sense', at: Date.now(), signal });
             return true;
@@ -64,6 +72,18 @@ export function attachControl({ scope, dispatch, getState, getFace, getLayout })
                 return false;
             dispatch({ type: 'touch', at: Date.now(), gesture });
             return true;
+        },
+        Pin(action, id, index) {
+            if (action === 'preview') {
+                const item = id ? { id, action: apps.inspect(id) } : null;
+                if (item && !apps.resolve(id))
+                    return false;
+                dispatch({ type: 'touch', at: Date.now(), gesture: { tag: 'drag', item } });
+                return true;
+            }
+            if (action === 'add' && !apps.resolve(id))
+                return false;
+            return apps.edit(action, id, index);
         },
         StartTimer(minutes) {
             if (minutes <= 0)
@@ -85,6 +105,7 @@ export function attachControl({ scope, dispatch, getState, getFace, getLayout })
         },
         Reset() {
             const at = Date.now();
+            dispatch({ type: 'touch', at, gesture: { tag: 'drag', item: null, inside: false } });
             dispatch({ type: 'sense', at, signal: { tag: 'media', media: null } });
             dispatch({ type: 'touch', at, gesture: { tag: 'timer', action: 'stop', minutes: 0 } });
             dispatch({ type: 'touch', at, gesture: { tag: 'close' } });

@@ -5,22 +5,11 @@ import { attachOsd } from './osd.js';
 import { attachPower } from './power.js';
 import { attachTimer } from './timer.js';
 
-function attachUnread({ scope, host, emitSignal }) {
-    let published = false;
-    const publish = () => {
-        const unread = host.getClockUnread();
-        if (unread === published)
-            return;
-        published = unread;
-        emitSignal({ tag: 'unread', unread });
-    };
-    const detach = scope.defer(host.onClockChange(publish));
-    publish();
-    return { detach };
-}
-
 export function createDesk({
     extension,
+    apps,
+    utility,
+    clipboard,
     settings,
     host,
     scope,
@@ -49,17 +38,18 @@ export function createDesk({
         const timer = attach('timer', () =>
             attachTimer({ scope, settings, extension, dispatch: dispatchFromTimer, now }));
         const media = attach('media', () => attachMpris({ scope, settings, emitSignal, now }));
-        attach('unread indicator', () => attachUnread({ scope, host, emitSignal }));
+        for (const source of [apps, utility, clipboard])
+            source.attach(emitSignal);
         attach('on-screen display', () => attachOsd({
             scope,
             settings,
             host,
             emitSignal,
-            isExpanded: () => getState().open !== null,
+            isExpanded: () => Boolean(getState().open || getState().drag || getState().menuOpen),
         }));
         attach('power', () => attachPower({ scope, settings, emitSignal }));
         attach('bluetooth', () => attachBluetooth({ scope, settings, emitSignal }));
-        attach('control', () => attachControl({ scope, dispatch, getState, getFace, getLayout }));
+        attach('control', () => attachControl({ scope, apps, dispatch, getState, getFace, getLayout }));
 
         const calendar = { perform: () => host.toggleCalendar() };
         const receivers = { timer, media, calendar };

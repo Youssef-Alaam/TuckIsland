@@ -70,6 +70,18 @@ REQUIRED=(
   stylesheet.css
   schemas/gschemas.compiled
   core/island.js
+  core/pins.js
+  core/spring.js
+  core/swipe.js
+  core/clips.js
+  core/todos.js
+  shell/dropTarget.js
+  shell/shelf.js
+  shell/lists.js
+  shell/scroll.js
+  sources/apps.js
+  sources/clipboard.js
+  sources/utility.js
   shell/surface.js
   sources/desk.js
 )

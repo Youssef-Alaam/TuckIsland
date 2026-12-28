@@ -277,6 +277,7 @@ function toMedia(player, artUrl) {
     const { track } = player;
     return {
         id: `${player.busName}|${track.trackId}|${track.title}`,
+        desktopId: player.desktopEntry ? `${player.desktopEntry}.desktop` : null,
         title: track.title,
         artist: track.artist,
         artUrl,
@@ -365,6 +366,8 @@ function watchPlayers({ emitMedia, now }) {
         try {
             const { DesktopEntry } = await getAll(player.busName, ROOT_INTERFACE);
             player.desktopEntry = textOr(DesktopEntry, null);
+            if (player.track && activePlayer() === player)
+                publish();
         } catch (error) {
             reportFailure(`could not identify ${player.busName}`, error);
         }

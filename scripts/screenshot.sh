@@ -5,25 +5,89 @@ ulimit -c 0
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UUID="dynamic-island@fedora.local"
 OUTPUT_DIR="${ISLAND_OUTPUT_DIR:-$ROOT/artifacts/screenshots}"
-EXPECTED=(
-  01-idle
-  02-compact-media
-  03-compact-timer
-  04-split-media-timer
-  05-osd-volume
-  06-status-power
-  07-status-bluetooth
-  08-expanded-media
-  09-expanded-timer
-  09b-timer-presets
-  10-timer-elapsed
-  11-notice
-)
+
+if [[ -z "${ISLAND_SUITE:-}" ]]; then
+  lane() {
+    local status=0
+    for suite in "$@"; do
+      ISLAND_SUITE="$suite" bash "$0" || status=1
+    done
+    return "$status"
+  }
+  PIDS=()
+  lane hidpi monitors &
+  PIDS+=("$!")
+  lane media shelf &
+  PIDS+=("$!")
+  lane activity pages utility &
+  PIDS+=("$!")
+  STATUS=0
+  for pid in "${PIDS[@]}"; do
+    wait "$pid" || STATUS=1
+  done
+  exit "$STATUS"
+fi
+
+SUITE="$ISLAND_SUITE"
+MONITORS="1920x1080"
+case "$SUITE" in
+  shelf)
+    EXPECTED=(
+      01-idle 01b-peek 01c-empty-shelf 01d-dash-drop 01e-grid-drop 01f-duplicate
+      01g-shelf-two 01h-shelf-four 01i-full 01j-remove
+    )
+    ;;
+  activity)
+    EXPECTED=(
+      02-compact-media 02b-paused 02c-source-icon 03-compact-timer 04-split-media-timer
+      05-osd-volume 05b-microphone 05c-brightness
+      06-status-power 07-status-bluetooth
+      09b-timer-presets 10-timer-elapsed 11-notice
+    )
+    ;;
+  media)
+    EXPECTED=(
+      08-expanded-media 08b-scrub 08c-calendar 09-expanded-timer
+      15-motion-{000,080,170,260,420}
+    )
+    ;;
+  pages)
+    EXPECTED=(
+      08d-nothing-playing
+      16-time-home 16b-time-24h
+      20-swipe-050
+    )
+    ;;
+  utility)
+    EXPECTED=(
+      17-todo-empty 17b-todo-typing 17c-todo-list
+      18-clipboard-empty 18b-clipboard-history
+      19-settings-timer 19b-settings-todo 19c-settings-clipboard
+    )
+    ;;
+  monitors)
+    MONITORS="1920x1080 1600x900"
+    EXPECTED=()
+    ;;
+  hidpi)
+    MONITORS="2560x1600"
+    EXPECTED=(14-hidpi-2560x1600)
+    ;;
+  *)
+    echo "screenshot: unknown suite $SUITE" >&2
+    exit 2
+    ;;
+esac
+PREFIX="$SUITE-"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/island-shot.XXXXXX")"
 SYSTEM_BUS_PID=""
+SESSION_PID=""
 
 cleanup() {
+  if [[ -n "$SESSION_PID" ]]; then
+    kill -KILL -- "-$SESSION_PID" 2>/dev/null || true
+  fi
   if [[ -n "$SYSTEM_BUS_PID" ]]; then
     kill "$SYSTEM_BUS_PID" 2>/dev/null || true
   fi
@@ -40,6 +104,10 @@ chmod 700 "$WORK/run"
 for name in "${EXPECTED[@]}"; do
   rm -f "$OUTPUT_DIR/$name.png"
 done
+
+mkdir -p "$WORK/data/applications"
+printf '%s\n' '[Desktop Entry]' 'Type=Application' 'Name=Island Probe' 'Icon=application-x-executable' \
+  "Exec=/usr/bin/touch \"$WORK/assets/activated\"" > "$WORK/data/applications/org.example.IslandProbe.desktop"
 
 EXTENSION_DIR="$WORK/data/gnome-shell/extensions/$UUID"
 mkdir -p "$EXTENSION_DIR/schemas"
@@ -63,13 +131,18 @@ gsettings set org.gnome.shell disable-user-extensions false
 gsettings set org.gnome.shell disabled-extensions "[]"
 gsettings set org.gnome.shell enabled-extensions "[\"$ISLAND_UUID\"]"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version "999"
+gsettings set org.gnome.shell favorite-apps "[\"org.gnome.Nautilus.desktop\"]"
 gsettings set org.gnome.desktop.interface enable-animations true
 gsettings set org.gnome.desktop.interface enable-hot-corners false
 gsettings set org.gnome.desktop.interface color-scheme prefer-dark
 gsettings set org.gnome.desktop.background picture-options none
 gsettings set org.gnome.desktop.background primary-color "#3D4652"
+MONITOR_ARGS=()
+for monitor in $ISLAND_MONITORS; do
+  MONITOR_ARGS+=(--virtual-monitor "$monitor")
+done
 exec gnome-shell --headless --no-x11 --wayland-display island-shot \
-  --virtual-monitor 1920x1080 --automation-script "$ISLAND_PROBE"
+  "${MONITOR_ARGS[@]}" --automation-script "$ISLAND_PROBE"
 '
 
 STATUS=0
@@ -86,25 +159,30 @@ env -i \
   GSETTINGS_BACKEND=keyfile \
   NO_AT_BRIDGE=1 \
   DBUS_SYSTEM_BUS_ADDRESS="$SYSTEM_BUS" \
+  ISLAND_CLI="$ROOT/scripts/islandctl.sh" \
   ISLAND_UUID="$UUID" \
+  ISLAND_MONITORS="$MONITORS" \
+  ISLAND_SUITE="$SUITE" \
   ISLAND_PROBE="$ROOT/scripts/headless-probe.js" \
   ISLAND_OUTPUT_DIR="$OUTPUT_DIR" \
   ISLAND_ASSET_DIR="$WORK/assets" \
   ISLAND_RESULT="$RESULT" \
-  timeout --kill-after=10 180 dbus-run-session -- bash -c "$SESSION" >"$LOG" 2>&1 || STATUS=$?
+  timeout --kill-after=10 120 dbus-run-session -- bash -c "$SESSION" >"$LOG" 2>&1 &
+SESSION_PID=$!
+wait "$SESSION_PID" || STATUS=$?
 
-cp "$LOG" "$OUTPUT_DIR/shell.log"
+cp "$LOG" "$OUTPUT_DIR/${PREFIX}shell.log"
 
 fail() {
   echo "screenshot: $1" >&2
   grep -E 'island-probe|JS ERROR|JS WARNING|Dynamic Island|St-WARNING|CRITICAL' "$LOG" | head -60 >&2 || true
-  echo "screenshot: full log at $OUTPUT_DIR/shell.log" >&2
+  echo "screenshot: full log at $OUTPUT_DIR/${PREFIX}shell.log" >&2
   exit 1
 }
 
 [[ $STATUS -eq 0 ]] || fail "gnome-shell exited with status $STATUS"
 [[ -s "$RESULT" ]] || fail "probe wrote no result"
-cp "$RESULT" "$OUTPUT_DIR/result.json"
+cp "$RESULT" "$OUTPUT_DIR/${PREFIX}result.json"
 
 if ! grep -q '"failures": \[\]' "$RESULT"; then
   cat "$RESULT" >&2
@@ -121,10 +199,11 @@ if [[ -n "$ERRORS" ]]; then
   fail "the shell log reports errors from the extension"
 fi
 
-STALE="$(grep -E 'already disposed|detached' "$LOG" || true)"
+UPSTREAM_ESCAPE_DROP='ui/dnd\\.js:454'
+STALE="$(awk -v RS= -v upstream="$UPSTREAM_ESCAPE_DROP" '/already disposed|detached/ && $0 !~ upstream' "$LOG" || true)"
 if [[ -n "$STALE" ]]; then
   printf '%s\n' "$STALE" | head -20 >&2 || true
   fail "the shell log reports disposed or detached actors"
 fi
 
-echo "screenshot: ${#EXPECTED[@]} PNGs in $OUTPUT_DIR"
+echo "screenshot: $SUITE passed, ${#EXPECTED[@]} PNGs in $OUTPUT_DIR"

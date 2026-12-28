@@ -24,6 +24,7 @@ trap cleanup EXIT
 mkdir -p "$WORK/home" "$WORK/config" "$WORK/cache" "$WORK/run" "$(dirname "$OUTPUT")"
 chmod 700 "$WORK/run"
 rm -f "$OUTPUT"
+rm -f "${OUTPUT%.png}-chooser.png" "${OUTPUT%.png}-no-apps.png"
 
 EXTENSION_DIR="$WORK/data/gnome-shell/extensions/$UUID"
 mkdir -p "$EXTENSION_DIR"
@@ -43,8 +44,9 @@ gsettings set org.gnome.shell disabled-extensions "[]"
 gsettings set org.gnome.shell enabled-extensions "[\"$ISLAND_UUID\"]"
 gsettings set org.gnome.shell welcome-dialog-last-shown-version "999"
 gsettings set org.gnome.desktop.interface color-scheme prefer-dark
+gsettings set org.gnome.desktop.interface enable-hot-corners false
 exec gnome-shell --headless --no-x11 --wayland-display "$WAYLAND_DISPLAY" \
-  --virtual-monitor 1280x800 --automation-script "$ISLAND_PROBE"
+  --virtual-monitor 1280x1024 --automation-script "$ISLAND_PROBE"
 '
 
 STATUS=0
@@ -80,6 +82,8 @@ fail() {
 [[ -s "$RESULT" ]] || fail "probe wrote no result"
 grep -q '"ok":true' "$RESULT" || fail "$(cat "$RESULT")"
 [[ -s "$OUTPUT" ]] || fail "missing screenshot $OUTPUT"
+[[ -s "${OUTPUT%.png}-chooser.png" ]] || fail "missing app chooser screenshot"
+[[ -s "${OUTPUT%.png}-no-apps.png" ]] || fail "missing empty chooser screenshot"
 
 ERRORS="$(grep -E -A6 'JS ERROR|Gjs-CRITICAL|Gtk-CRITICAL|Adw-CRITICAL|Failed to open preferences' "$LOG" | grep -E "$UUID|prefs\.js|dynamic-island|Gtk-CRITICAL|Adw-CRITICAL" || true)"
 if [[ -n "$ERRORS" ]]; then

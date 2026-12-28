@@ -1,17 +1,27 @@
 import Adw from 'gi://Adw';
 import Gdk from 'gi://Gdk';
 import Gio from 'gi://Gio';
+import GioUnix from 'gi://GioUnix';
 import GLib from 'gi://GLib';
 import Gtk from 'gi://Gtk';
 
 import { ExtensionPreferences } from 'resource:///org/gnome/Shell/Extensions/js/extensions/prefs.js';
 
+import { MAX_PINNED_APPS, WIDGETS } from './core/tokens.js';
+import { createPins } from './sources/apps.js';
 import { formatClockDuration } from './core/format.js';
 
 const SHORTCUT_KEY = 'toggle-shortcut';
+const WIDGET_KEY = 'utility-widget';
 const ENDS_AT_KEY = 'timer-ends-at';
 const PAUSED_KEY = 'timer-paused-ms';
 const MS_PER_SECOND = 1000;
+
+const WIDGET_NAMES = Object.freeze({
+    timer: 'Focus timer',
+    todo: 'To-Do list',
+    clipboard: 'Clipboard history',
+});
 
 const ACTIVITIES = Object.freeze([
     ['enable-media', 'Media controls'],
@@ -19,6 +29,110 @@ const ACTIVITIES = Object.freeze([
     ['enable-power', 'Power status'],
     ['enable-bluetooth', 'Bluetooth devices'],
 ]);
+
+function appRow(info, id) {
+    const row = new Adw.ActionRow({ title: info?.get_display_name() ?? id, use_markup: false });
+    const icon = new Gtk.Image({ pixel_size: 32, opacity: info ? 1 : 0.5 });
+    if (info?.get_icon())
+        icon.gicon = info.get_icon();
+    else
+        icon.icon_name = 'application-x-executable-symbolic';
+    if (!info)
+        row.subtitle = 'Unavailable';
+    row.add_prefix(icon);
+    return row;
+}
+
+function chooseApp(parent, pins) {
+    const dialog = new Adw.Dialog({ title: 'Add app', content_width: 420, content_height: 480 });
+    const search = new Gtk.SearchEntry({ placeholder_text: 'Search apps' });
+    const list = new Gtk.ListBox({
+        selection_mode: Gtk.SelectionMode.NONE,
+        css_classes: ['boxed-list'],
+        valign: Gtk.Align.START,
+    });
+    list.set_placeholder(new Gtk.Label({
+        label: 'No apps found',
+        margin_top: 24,
+        margin_bottom: 24,
+        css_classes: ['dim-label'],
+    }));
+    const installed = Gio.AppInfo.get_all().filter(info =>
+        info.should_show() && pins.inspect(info.get_id()) === 'add');
+    installed.sort((a, b) => a.get_display_name().localeCompare(b.get_display_name()));
+    for (const info of installed) {
+        const row = appRow(info, info.get_id());
+        row.activatable = true;
+        row.connect('activated', () => {
+            pins.edit('add', info.get_id());
+            dialog.close();
+        });
+        list.append(row);
+    }
+    list.set_filter_func(row => row.title.toLowerCase().includes(search.text.toLowerCase().trim()));
+    search.connect('search-changed', () => list.invalidate_filter());
+    const content = new Gtk.Box({
+        orientation: Gtk.Orientation.VERTICAL, spacing: 12,
+        margin_start: 16, margin_end: 16, margin_bottom: 16, margin_top: 8,
+    });
+    content.append(search);
+    content.append(new Gtk.ScrolledWindow({ child: list, vexpand: true }));
+    const view = new Adw.ToolbarView({ content });
+    view.add_top_bar(new Adw.HeaderBar());
+    dialog.child = view;
+    dialog.present(parent);
+    search.grab_focus();
+}
+
+function buildPins(window, settings, watch) {
+    const pins = createPins(settings);
+    const group = new Adw.PreferencesGroup({ title: 'Pinned apps' });
+    const add = new Gtk.Button({ label: 'Add app', valign: Gtk.Align.CENTER });
+    add.connect('clicked', () => chooseApp(window, pins));
+    group.header_suffix = add;
+    const rows = [];
+    watch(['pinned-apps'], () => {
+        for (const row of rows.splice(0))
+            group.remove(row);
+        const ids = pins.read();
+        add.sensitive = ids.length < MAX_PINNED_APPS;
+        group.description = ids.length ? null : 'Drag apps from the Dash or choose up to four here.';
+        ids.forEach((id, index) => {
+            const row = appRow(GioUnix.DesktopAppInfo.new(id), id);
+            const action = (name, icon, sensitive, callback) => {
+                const button = new Gtk.Button({
+                    icon_name: icon, tooltip_text: name, sensitive,
+                    valign: Gtk.Align.CENTER, css_classes: ['flat'],
+                });
+                button.update_property([Gtk.AccessibleProperty.LABEL], [name]);
+                button.connect('clicked', callback);
+                row.add_suffix(button);
+            };
+            action('Move up', 'go-up-symbolic', index > 0, () => pins.edit('move', id, index - 1));
+            action('Move down', 'go-down-symbolic', index + 1 < ids.length,
+                () => pins.edit('move', id, index + 1));
+            action('Remove', 'user-trash-symbolic', true, () => pins.edit('remove', id));
+            group.add(row);
+            rows.push(row);
+        });
+    });
+    return group;
+}
+
+function buildUtility(settings, watch) {
+    const group = new Adw.PreferencesGroup();
+    const row = new Adw.ComboRow({
+        title: 'Utility slot',
+        subtitle: 'Shown to the right of Now Playing',
+        model: Gtk.StringList.new(WIDGETS.map(widget => WIDGET_NAMES[widget])),
+    });
+    group.add(row);
+    watch([WIDGET_KEY], () => {
+        row.selected = WIDGETS.indexOf(settings.get_string(WIDGET_KEY));
+    });
+    row.connect('notify::selected', () => settings.set_string(WIDGET_KEY, WIDGETS[row.selected]));
+    return group;
+}
 
 function buildActivities(settings) {
     const group = new Adw.PreferencesGroup({ title: 'Activities' });
@@ -154,10 +268,12 @@ export default class DynamicIslandPreferences extends ExtensionPreferences {
             return false;
         });
 
-        window.set_default_size(480, 600);
+        window.set_default_size(520, 740);
         window.search_enabled = false;
 
         const page = new Adw.PreferencesPage();
+        page.add(buildPins(window, settings, watch));
+        page.add(buildUtility(settings, watch));
         page.add(buildActivities(settings));
         page.add(buildShortcut(window, settings, watch));
         page.add(buildTimer(settings, watch));

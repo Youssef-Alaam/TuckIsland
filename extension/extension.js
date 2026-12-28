@@ -1,4 +1,5 @@
 import GLib from 'gi://GLib';
+import Shell from 'gi://Shell';
 
 import { Extension } from 'resource:///org/gnome/shell/extensions/extension.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
@@ -7,14 +8,17 @@ import { createConductor } from './core/conductor.js';
 import { createInitialState } from './core/island.js';
 import { Scope } from './shell/scope.js';
 import { createSurface } from './shell/surface.js';
+import { createApps } from './sources/apps.js';
+import { createClipboard } from './sources/clipboard.js';
 import { createDesk } from './sources/desk.js';
+import { createUtility } from './sources/utility.js';
 
 const US_PER_MS = 1000;
 const MS_PER_SECOND = 1000;
 const COARSE_WAKE_MIN_MS = 5000;
 const MAX_COARSE_WAKE_SECONDS = 30;
 
-function createClock() {
+function createScheduler() {
     let latestMs = -Infinity;
     let latestMonotonicUs = GLib.get_monotonic_time();
 
@@ -70,21 +74,32 @@ export default class DynamicIslandExtension extends Extension {
     _start() {
         const scope = this._scope;
         const settings = this.getSettings();
-        const clock = createClock();
+        const clock = createScheduler();
         const initialState = this._carriedState ?? createInitialState();
         this._carriedState = null;
 
         const dispatch = event => this._conductor?.dispatch(event);
         const getState = () => this._conductor?.getState() ?? initialState;
-        const getFace = () => this._conductor?.getFace() ?? { tag: 'rest' };
+        const getFace = () => this._conductor?.getFace() ?? { tag: 'idle' };
 
+        const apps = createApps(settings, Shell.AppSystem.get_default(), scope);
+        const utility = createUtility(settings, scope);
+        const clipboard = createClipboard(settings, scope);
         const surface = createSurface({
+            apps,
+            utility,
+            clipboard,
+            now: clock.now,
+            preferences: () => this.openPreferences(),
             scope,
             emitGesture: gesture => dispatch({ type: 'touch', at: clock.now(), gesture }),
         });
         const getLayout = () => surface.getLayout();
         const desk = createDesk({
             extension: this,
+            apps,
+            utility,
+            clipboard,
             settings,
             host: surface.getHost(),
             scope,
@@ -96,12 +111,15 @@ export default class DynamicIslandExtension extends Extension {
         });
 
         this._conductor = createConductor({ desk, surface, clock, initialState });
+        surface.syncEnvironment();
         this._controller = {
             dispatch,
             getState,
             getFace,
             getLayout,
             getMetrics: () => surface.getMetrics(),
+            running: () => surface.running(),
+            hasWake: () => this._conductor.hasWake(),
             getHost: () => surface.getHost(),
             now: clock.now,
         };

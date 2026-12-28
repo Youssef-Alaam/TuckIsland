@@ -1,3 +1,4 @@
+import { previewClip, rememberClip } from '../extension/core/clips.js';
 import { createConductor } from '../extension/core/conductor.js';
 import {
     clampText,
@@ -7,7 +8,11 @@ import {
 } from '../extension/core/format.js';
 import { computeLayout } from '../extension/core/geometry.js';
 import { createInitialState, step } from '../extension/core/island.js';
-import { TIMINGS } from '../extension/core/tokens.js';
+import { editPins, inspectPin, normalizePins } from '../extension/core/pins.js';
+import { sampleSpring } from '../extension/core/spring.js';
+import { createSwipe } from '../extension/core/swipe.js';
+import { editTodos, parseTodos } from '../extension/core/todos.js';
+import { MAX_CLIPS, MAX_TODOS, PAGES, SPRINGS, TIMINGS, WIDGETS } from '../extension/core/tokens.js';
 import { Scope } from '../extension/shell/scope.js';
 
 const tests = [];
@@ -82,21 +87,156 @@ function withElapsed() {
 
 test('island rests with nothing active', () => {
     const { face, wakeAt, commands } = island().wake();
-    equal({ face, wakeAt, commands }, { face: { tag: 'rest' }, wakeAt: null, commands: [] });
+    equal({ face, wakeAt, commands }, { face: { tag: 'idle' }, wakeAt: null, commands: [] });
 });
 
-test('unread alone keeps the stock clock and marks compact faces', () => {
-    equal(island().sense({ tag: 'unread', unread: true }).face, { tag: 'rest' });
-    const face = island().sense({ tag: 'unread', unread: true }).sense(mediaSignal()).face;
-    equal([face.tag, face.unread], ['compact', true]);
+test('idle hover peeks and then opens Time & Date after 200 ms', () => {
+    const d = island().touch({ tag: 'enter' });
+    equal([d.face.tag, d.wakeAt], ['peek', START + 200]);
+    equal(d.wakeAfter(200).face, { tag: 'clock', minute: START - START % MINUTE });
+    equal(d.state.pinned, false);
+    equal(island().touch({ tag: 'press' }).face.tag, 'clock');
 });
 
-test('media owns the lead wing and countdown owns the trail wing', () => {
-    const mediaOnly = island().sense(mediaSignal());
-    equal([mediaOnly.face.lead.title, mediaOnly.face.trail], ['Song', null]);
-    const both = mediaOnly.sense(pausedSignal(90_000));
-    equal([both.face.lead.title, both.face.trail.remainingMs, both.face.trail.running], ['Song', 90_000, false]);
-    equal(island().sense(pausedSignal(90_000)).face.lead, null);
+test('time page wakes only at each minute and idle never wakes', () => {
+    const d = island().touch({ tag: 'open', kind: 'clock' });
+    const boundary = START - START % MINUTE + MINUTE;
+    equal(d.wakeAt, boundary);
+    equal([d.wakeAfter(boundary - START).face.minute, d.wakeAt], [boundary, boundary + MINUTE]);
+    equal(d.touch({ tag: 'close' }).wakeAt, null);
+});
+
+test('swipes walk five pages in order and stop at both ends', () => {
+    equal(PAGES, ['apps', 'clock', 'media', 'utility', 'settings']);
+    const d = island().touch({ tag: 'press' });
+    const walk = (step, count) => Array.from({ length: count }, () => d.touch({ tag: 'swipe', step }).face.tag);
+    equal(walk(-1, 2), ['apps', 'apps']);
+    equal(walk(1, 5), ['clock', 'media', 'utility', 'settings', 'settings']);
+    equal([d.state.pinned, walk(Number.NaN, 1), walk('left', 1)], [true, ['settings'], ['settings']]);
+});
+
+test('swipe needs an open page and keeps hover ownership', () => {
+    equal(island().touch({ tag: 'swipe', step: 1 }).face.tag, 'idle');
+    const d = island().touch({ tag: 'enter' }).wakeAfter(200).touch({ tag: 'swipe', step: 1 });
+    equal([d.face.tag, d.face.media, d.state.pinned, d.state.guardUntil], ['media', null, false, null]);
+    equal(d.touch({ tag: 'leave' }).wakeAfter(380).face.tag, 'idle');
+});
+
+for (const [name, signals, side, page] of [
+    ['idle', [], 'left', 'clock'],
+    ['media', [mediaSignal()], 'right', 'media'],
+    ['timer', [pausedSignal(MINUTE)], 'left', 'utility'],
+]) {
+    test(`${name} hover opens ${page}`, () => {
+        const d = island();
+        signals.forEach(d.sense);
+        equal(d.touch({ tag: 'enter', side }).wakeAfter(200).face.tag, page);
+    });
+}
+
+test('utility page follows the chosen widget live', () => {
+    const items = [{ id: '1', text: 'Buy milk', done: false }];
+    const d = island().sense({ tag: 'todos', items }).sense({ tag: 'clips', ids: [2, 1] });
+    d.touch({ tag: 'open', kind: 'utility' });
+    equal(d.face, { tag: 'utility', widget: 'timer', remainingMs: 0, running: false });
+    equal(d.sense({ tag: 'utility', widget: 'todo' }).face, { tag: 'utility', widget: 'todo', items });
+    equal(d.sense({ tag: 'utility', widget: 'clipboard' }).face, { tag: 'utility', widget: 'clipboard', ids: [2, 1] });
+    equal(d.sense({ tag: 'utility', widget: 'weather' }).face.widget, 'clipboard');
+    equal(d.touch({ tag: 'swipe', step: 1 }).face, { tag: 'settings', widget: 'clipboard' });
+});
+
+test('a running timer stays reachable from its pill when another widget is chosen', () => {
+    const d = island().sense({ tag: 'utility', widget: 'todo' }).sense(runningSignal(START + MINUTE));
+    equal(d.touch({ tag: 'enter' }).wakeAfter(200).face.widget, 'timer');
+    equal(d.touch({ tag: 'press' }).face.widget, 'timer');
+    d.touch({ tag: 'swipe', step: 1 }).touch({ tag: 'swipe', step: -1 });
+    equal(d.face.widget, 'todo');
+});
+
+test('only the visible timer page ticks', () => {
+    const d = island().sense(runningSignal(START + MINUTE)).sense({ tag: 'utility', widget: 'todo' });
+    equal(d.touch({ tag: 'open', kind: 'utility' }).wakeAt, START + MINUTE);
+    equal(d.sense({ tag: 'utility', widget: 'timer' }).wakeAt, START + 1000);
+});
+
+test('fullscreen hides ticks and Overview restores them', () => {
+    const d = island().sense(runningSignal(START + MINUTE)).touch({ tag: 'environment', fullscreen: true });
+    equal(d.wakeAt, START + MINUTE);
+    d.touch({ tag: 'environment', fullscreen: false, overview: true });
+    equal([d.face.tag, d.wakeAt], ['compact-timer', START + 1000]);
+});
+
+test('todos parse defensively and edit immutably', () => {
+    equal(['', 'null', '{}', '[1,null,{"id":"a"},{"id":1,"text":"x"}]'].map(parseTodos), [[], [], [], []]);
+    equal(parseTodos('[{"id":"a","text":" Buy \\n milk ","done":1},{"id":"a","text":"twin"}]'),
+        [{ id: 'a', text: 'Buy milk', done: false }]);
+    const one = editTodos([], 'add', '  Call   home ');
+    equal(one, [{ id: '1', text: 'Call home', done: false }]);
+    const two = editTodos(one, 'add', 'Ship it');
+    const done = editTodos(two, 'toggle', '1');
+    equal(done.map(item => item.done), [true, false]);
+    equal(two[0].done, false, 'toggle must not mutate');
+    const cleared = editTodos(done, 'clear');
+    equal(cleared, [{ id: '2', text: 'Ship it', done: false }]);
+    equal(editTodos(cleared, 'add', 'Again').map(({ id }) => id), ['2', '3']);
+    equal(parseTodos(JSON.stringify(done)), done);
+    ok([['add', ' '], ['toggle', 'missing'], ['clear'], ['bogus']]
+        .every(([action, value]) => editTodos(two, action, value) === two), 'no-op returns the same list');
+});
+
+test('todos cap storage at max capacity and preserve order on toggle', () => {
+    let items = [];
+    for (let index = 0; index < MAX_TODOS + 3; index++)
+        items = editTodos(items, 'add', `Task ${index}`);
+    equal(items.length, MAX_TODOS);
+    const six = editTodos(items.slice(0, 6), 'toggle', '2');
+    equal(six.map(({ id }) => id), ['1', '2', '3', '4', '5', '6']);
+    equal(six[1].done, true);
+    equal(editTodos(six, 'toggle', '2')[1].done, false);
+});
+
+test('clipboard keeps the newest five unique texts and previews safely', () => {
+    let clips = [];
+    for (const text of ['a', 'b', 'c', 'd', 'e', 'f'])
+        clips = rememberClip(clips, text);
+    equal([clips.length, clips.map(({ text }) => text)], [MAX_CLIPS, ['f', 'e', 'd', 'c', 'b']]);
+    const { id } = clips[3];
+    const raised = rememberClip(clips, 'c');
+    equal([raised[0], raised.length], [{ id, text: 'c' }, MAX_CLIPS]);
+    equal(new Set(raised.map(clip => clip.id)).size, MAX_CLIPS);
+    ok(['', ' \n ', null, 'c', 'x'.repeat(100_001)].every(text => rememberClip(raised, text) === raised), 'ignored');
+    equal(previewClip('  one\n\ttwo '), 'one two');
+    equal([...previewClip('y'.repeat(90_000))].length, 120);
+});
+
+test('one flick turns one page however long it glides', () => {
+    const swipe = createSwipe();
+    const steps = Array.from({ length: 60 }, (_, index) => swipe.glide(1.5, 0.2, index * 10));
+    equal(steps.filter(Boolean), [1]);
+    equal([swipe.glide(0, 0, 610, true), swipe.glide(-3, 0, 640)], [0, -1]);
+    equal([swipe.glide(0, 0, 650, true), swipe.glide(-3, 0, 700), swipe.glide(-3, 0, 870)], [0, 0, -1]);
+});
+
+test('vertical glides stay available to the timer', () => {
+    const swipe = createSwipe();
+    equal([swipe.glide(0.3, 2, 0), swipe.glide(0, -1, 10)], [null, null]);
+    equal([swipe.glide(1.2, 0.1, 20), swipe.glide(0.1, 0.4, 30), swipe.glide(1.2, 0, 40)], [0, 0, 1]);
+    equal([swipe.glide(1.2, 0, 1000), swipe.glide(1.2, 0, 2000)], [0, 0], 'a pause drops a partial swipe');
+});
+
+test('discrete horizontal steps respect the cooldown', () => {
+    const swipe = createSwipe();
+    equal([[1, 0], [1, 100], [1, 219], [-1, 220]].map(([step, at]) => swipe.tick(step, at)), [1, 0, 0, -1]);
+});
+
+test('hover and grace use exact deadlines and reentry cancels closure', () => {
+    const d = island().sense(mediaSignal()).touch({ tag: 'enter' });
+    equal(d.wakeAfter(199).face.tag, 'peek');
+    equal(d.wakeAfter(1).face.tag, 'media');
+    equal(d.state.pinned, false);
+    equal(d.touch({ tag: 'leave' }).wakeAfter(379).face.tag, 'media');
+    equal(d.touch({ tag: 'enter' }).wakeAfter(1).face.tag, 'media');
+    equal(d.touch({ tag: 'leave' }).wakeAfter(380).face.tag, 'compact-media');
 });
 
 for (const [name, signal, dwellMs] of [
@@ -109,7 +249,7 @@ for (const [name, signal, dwellMs] of [
         const driver = island().sense(signal);
         equal([driver.face.tag, driver.wakeAt], [name, START + dwellMs]);
         equal(driver.wakeAfter(dwellMs - 1).face.tag, name);
-        equal(driver.wakeAfter(1).face.tag, 'rest');
+        equal(driver.wakeAfter(1).face.tag, 'idle');
     });
 }
 
@@ -137,7 +277,7 @@ test('lower ranks wait or drop behind the front', () => {
 });
 
 test('preempted status drops while notice and elapsed keep their remaining time', () => {
-    equal(island().sense(status()).sense(level()).wakeAfter(1600).face.tag, 'rest');
+    equal(island().sense(status()).sense(level()).wakeAfter(1600).face.tag, 'idle');
     const waitingNotice = island().sense(notice()).after(1000).sense(level()).wakeAfter(1600);
     equal([waitingNotice.face.tag, waitingNotice.wakeAt - waitingNotice.at], ['notice', 3800]);
     const waitingElapsed = withElapsed().after(3000).sense(level()).wakeAfter(1600);
@@ -169,7 +309,7 @@ test('a repeated notice replaces itself and retract removes it everywhere', () =
     equal([driver.face.title, driver.state.queue.length], ['Updated', 0]);
     driver.sense(notice('b')).sense({ tag: 'retract', id: 'b' });
     equal(driver.state.queue, []);
-    equal(driver.sense({ tag: 'retract', id: 'a' }).face.tag, 'rest');
+    equal(driver.sense({ tag: 'retract', id: 'a' }).face.tag, 'idle');
 });
 
 test('hover holds a notice and leaving restores its remaining dwell', () => {
@@ -182,12 +322,12 @@ test('hover holds a notice and leaving restores its remaining dwell', () => {
 
 test('leaving an almost finished item grants a short grace', () => {
     const driver = island().sense(notice()).after(4790).touch({ tag: 'enter' }).after(50).touch({ tag: 'leave' });
-    equal(driver.wakeAt - driver.at, 600);
+    equal(driver.wakeAt - driver.at, 380);
 });
 
 test('hover holds elapsed but never a level', () => {
     equal(withElapsed().touch({ tag: 'enter' }).wakeAfter(60_000).face.tag, 'elapsed');
-    equal(island().sense(level()).touch({ tag: 'enter' }).wakeAfter(1600).face.tag, 'rest');
+    equal(island().sense(level()).touch({ tag: 'enter' }).wakeAfter(1600).face.tag, 'peek');
 });
 
 test('a held notice makes elapsed wait but still yields to level', () => {
@@ -202,21 +342,21 @@ test('paused media expires after 45 seconds and playing media does not', () => {
     equal(driver.wakeAt, START + 45_000);
     driver.after(10_000).sense(mediaSignal({ playing: false, positionUs: 11_000_000 }));
     equal(driver.wakeAt, START + 45_000);
-    equal(driver.wakeAfter(35_000).face.tag, 'rest');
-    equal(driver.sense(mediaSignal({ playing: false })).face.tag, 'rest');
-    equal(driver.sense(mediaSignal()).face.tag, 'compact');
-    equal(driver.wakeAfter(600_000).face.tag, 'compact');
+    equal(driver.wakeAfter(35_000).face.tag, 'idle');
+    equal(driver.sense(mediaSignal({ playing: false })).face.tag, 'idle');
+    equal(driver.sense(mediaSignal()).face.tag, 'compact-media');
+    equal(driver.wakeAfter(600_000).face.tag, 'compact-media');
 });
 
 test('an open media card stays pinned past pause expiry until it closes', () => {
-    const driver = island().sense(mediaSignal({ playing: false })).touch({ tag: 'press', target: 'lead' });
+    const driver = island().sense(mediaSignal({ playing: false })).touch({ tag: 'press', side: 'left' });
     equal(driver.wakeAt, null);
     equal(driver.wakeAfter(50_000).face.tag, 'media');
-    equal(driver.touch({ tag: 'close' }).face.tag, 'rest');
+    equal(driver.touch({ tag: 'close' }).face.tag, 'idle');
 });
 
 test('cards stay open through hover leave', () => {
-    const driver = island().sense(mediaSignal()).touch({ tag: 'press', target: 'lead' });
+    const driver = island().sense(mediaSignal()).touch({ tag: 'press', side: 'left' });
     driver.touch({ tag: 'enter' }).touch({ tag: 'leave' });
     equal(driver.wakeAfter(10_000).face.tag, 'media');
 });
@@ -228,28 +368,32 @@ test('notices wait behind an open card while levels and statuses drop', () => {
     equal(driver.touch({ tag: 'press', target: 'backdrop' }).face.tag, 'notice');
 });
 
-test('completion shows above a media card and returns to it', () => {
-    const driver = island().sense(mediaSignal()).sense(runningSignal(START + 100)).touch({ tag: 'open', kind: 'media' });
-    equal(driver.wakeAfter(100).face.tag, 'elapsed');
-    equal(driver.touch({ tag: 'dismiss' }).face.tag, 'media');
-});
+for (const page of PAGES) {
+    test(`completion closes a pinned ${page} page and never takes the keyboard back`, () => {
+        const driver = island().sense(mediaSignal()).sense(runningSignal(START + 100)).touch({ tag: 'open', kind: page });
+        driver.wakeAfter(100);
+        equal([driver.face.tag, driver.state.countdown, driver.state.open, driver.state.pinned],
+            ['elapsed', null, null, false]);
+        driver.wakeAfter(TIMINGS.elapsedDwellMs);
+        equal([driver.face.tag, driver.state.open], ['compact-media', null]);
+    });
+}
 
-test('countdown completion preserves the open media card in state', () => {
-    const driver = island().sense(mediaSignal()).sense(runningSignal(START + 100)).touch({ tag: 'open', kind: 'media' });
-    driver.wakeAfter(100);
-    equal([driver.face.tag, driver.state.countdown, driver.state.open], ['elapsed', null, 'media']);
-    driver.wakeAfter(TIMINGS.elapsedDwellMs);
-    equal([driver.face.tag, driver.state.open], ['media', 'media']);
+test('opening a page over an elapsed item keeps it waiting until the page closes', () => {
+    const driver = withElapsed().touch({ tag: 'toggle' });
+    equal([driver.face.tag, driver.state.queue.length], ['clock', 1]);
+    equal(driver.wakeAfter(60_000).face.tag, 'clock');
+    equal(driver.touch({ tag: 'close' }).face.tag, 'elapsed');
 });
 
 test('countdown ticks each second while visible', () => {
     const driver = island().sense(runningSignal(START + 3000));
-    equal([driver.wakeAt, driver.face.trail.remainingMs], [START + 1000, 3000]);
+    equal([driver.wakeAt, driver.face.countdown.remainingMs], [START + 1000, 3000]);
     driver.wakeAfter(1004);
-    equal([driver.wakeAt, driver.face.trail.remainingMs], [START + 2000, 1996]);
-    driver.touch({ tag: 'open', kind: 'countdown' });
-    equal([driver.face.tag, driver.face.running, driver.wakeAt], ['countdown', true, START + 2000]);
-    equal(driver.sense(level()).face.tag, 'countdown');
+    equal([driver.wakeAt, driver.face.countdown.remainingMs], [START + 2000, 1996]);
+    driver.touch({ tag: 'open', kind: 'utility' });
+    equal([driver.face.tag, driver.face.running, driver.wakeAt], ['utility', true, START + 2000]);
+    equal(driver.sense(level()).face.tag, 'utility');
 });
 
 test('a hidden countdown wakes only for the front and its own end', () => {
@@ -258,7 +402,7 @@ test('a hidden countdown wakes only for the front and its own end', () => {
 });
 
 test('countdown completion emits complete then persist exactly once', () => {
-    const driver = island().sense(runningSignal(START + 3000)).touch({ tag: 'open', kind: 'countdown' }).wakeAfter(3000);
+    const driver = island().sense(runningSignal(START + 3000)).touch({ tag: 'open', kind: 'utility' }).wakeAfter(3000);
     equal(driver.face.tag, 'elapsed');
     equal(driver.commands, [
         { to: 'timer', action: 'complete' },
@@ -266,7 +410,7 @@ test('countdown completion emits complete then persist exactly once', () => {
     ]);
     equal([driver.state.countdown, driver.state.open], [null, null]);
     equal(driver.wake().commands, []);
-    equal(driver.wakeAfter(8000).face.tag, 'rest');
+    equal(driver.wakeAfter(8000).face.tag, 'idle');
 });
 
 test('a stale restored countdown completes once even when state also carried it', () => {
@@ -278,7 +422,7 @@ test('a stale restored countdown completes once even when state also carried it'
 
 test('wind never starts a countdown', () => {
     const driver = island().touch({ tag: 'wind', minutes: 5 });
-    equal([driver.face.tag, driver.state.countdown, driver.commands], ['rest', null, []]);
+    equal([driver.face.tag, driver.state.countdown, driver.commands], ['idle', null, []]);
     equal(driver.touch({ tag: 'timer', action: 'add', minutes: 5 }).commands, []);
 });
 
@@ -293,7 +437,7 @@ test('wind adjusts running and paused countdowns', () => {
 test('winding to zero stops without completing', () => {
     const driver = island().sense(runningSignal(START + 5 * MINUTE)).touch({ tag: 'wind', minutes: -5 });
     equal(driver.commands, [{ to: 'timer', action: 'persist', countdown: null }]);
-    equal(driver.face.tag, 'rest');
+    equal(driver.face.tag, 'idle');
 });
 
 test('timer gestures start, pause, resume, add and stop', () => {
@@ -314,36 +458,18 @@ test('invalid timer lengths are ignored', () => {
         equal(island().touch({ tag: 'timer', action: 'start', minutes }).commands, [], String(minutes));
 });
 
-test('presses open their cards, close them, and toggle the calendar', () => {
-    const driver = island().sense(mediaSignal()).sense(pausedSignal(MINUTE));
-    equal(driver.touch({ tag: 'press', target: 'lead' }).face.tag, 'media');
-    equal(driver.touch({ tag: 'press', target: 'trail' }).face.tag, 'countdown');
-    equal(driver.touch({ tag: 'press', target: 'close' }).face.tag, 'compact');
-    equal(driver.touch({ tag: 'press', target: 'clock' }).commands, [{ to: 'calendar', action: 'toggle' }]);
-    equal(island().touch({ tag: 'press', target: 'lead' }).face.tag, 'rest');
+test('split opens the entered half', () => {
+    for (const [side, page] of [['left', 'media'], ['right', 'utility']]) {
+        const d = island().sense(mediaSignal()).sense(pausedSignal(MINUTE));
+        equal(d.face.tag, 'split');
+        equal(d.touch({ tag: 'enter', side }).wakeAfter(200).face.tag, page);
+    }
 });
 
-test('pressing the trail opens media when no countdown exists', () => {
-    const mediaOnly = island().sense(mediaSignal()).touch({ tag: 'press', target: 'trail' });
-    equal([mediaOnly.face.tag, mediaOnly.state.open], ['media', 'media']);
-    const paused = island().sense(mediaSignal({ playing: false })).touch({ tag: 'press', target: 'trail' });
-    equal(paused.face.tag, 'media');
-    const timerOnly = island().sense(pausedSignal(MINUTE)).touch({ tag: 'press', target: 'trail' });
-    equal(timerOnly.face.tag, 'countdown');
-    equal(island().touch({ tag: 'press', target: 'trail' }).face.tag, 'countdown');
-});
-
-test('toggle prefers playing media, then countdown, then the picker', () => {
-    const toggled = driver => driver.touch({ tag: 'toggle' }).face;
-    equal(toggled(island().sense(mediaSignal()).sense(pausedSignal(MINUTE))).tag, 'media');
-    equal(toggled(island().sense(mediaSignal({ playing: false })).sense(pausedSignal(MINUTE))).tag, 'countdown');
-    equal(toggled(island()), { tag: 'countdown', remainingMs: 0, running: false, media: null });
-    equal(island().touch({ tag: 'toggle' }).touch({ tag: 'toggle' }).face.tag, 'rest');
-});
-
-test('losing media closes its card', () => {
-    const driver = island().sense(mediaSignal()).touch({ tag: 'toggle' }).sense({ tag: 'media', media: null });
-    equal([driver.face.tag, driver.state.open], ['rest', null]);
+test('losing media empties its page and releases scrub', () => {
+    const d = island().sense(mediaSignal()).touch({ tag: 'toggle' }).touch({ tag: 'scrub', active: true });
+    d.sense({ tag: 'media', media: null });
+    equal([d.face, d.state.held, d.wakeAt], [{ tag: 'media', media: null, positionUs: 0, lengthUs: 0 }, false, null]);
 });
 
 test('media commands respect player capabilities', () => {
@@ -405,15 +531,23 @@ function randomEvent(random, at) {
         runningSignal(at + Math.floor(random() * 20_000) - 2000),
         pausedSignal(Math.floor(random() * 20_000)),
         { tag: 'countdown', countdown: null },
-        { tag: 'unread', unread: random() < 0.5 },
+        { tag: 'pins', ids: ['a.desktop'] },
+        { tag: 'utility', widget: pick([...WIDGETS, 'bogus']) },
+        { tag: 'todos', items: [{ id: '1', text: 'Task', done: random() < 0.5 }] },
+        { tag: 'clips', ids: [1] },
         level(random() * 2),
         status(),
         notice(pick(['a', 'b', 'c', 'd', 'e'])),
         { tag: 'retract', id: pick(['a', 'b']) },
     ]);
     const gesture = () => pick([
-        { tag: 'press', target: pick(['lead', 'trail', 'clock', 'backdrop', 'close']) },
-        { tag: 'open', kind: pick(['media', 'countdown']) },
+        { tag: 'press', target: pick(['housing', 'calendar', 'backdrop', 'close']) },
+        { tag: 'open', kind: pick([...PAGES, 'bogus']) },
+        { tag: 'swipe', step: pick([-1, 1]) },
+        { tag: 'scrub', active: random() < 0.5 },
+        { tag: 'drag', item: random() < 0.5 ? { id: 'a.desktop', action: 'add' } : null },
+        { tag: 'environment', fullscreen: random() < 0.25, menuOpen: random() < 0.25, overview: random() < 0.25 },
+        { tag: 'demote' },
         { tag: 'toggle' },
         { tag: 'close' },
         { tag: 'dismiss' },
@@ -438,9 +572,17 @@ function checkInvariants(previousState, event, next) {
     ok(wakeAt === null || wakeAt > event.at || event.type === 'part', 'wake must be in the future');
     ok(state.queue.length <= TIMINGS.maxQueueLength, 'queue is capped');
     ok(state.queue.every(({ kind }) => kind === 'notice' || kind === 'elapsed'), 'only readable items wait');
-    ok(state.open !== 'media' || state.media !== null, 'media card needs media');
-    ok(state.passing === null || face.tag === state.passing.kind, 'front matches face');
-    ok(state.passing === null || state.open === null || state.passing.kind === 'elapsed', 'only elapsed covers a card');
+    ok(state.open === null || PAGES.includes(state.open), 'only carousel pages open');
+    ok(state.visiting === null || state.open === 'utility', 'a visit belongs to the utility page');
+    ok(WIDGETS.includes(state.utility), 'utility widget is known');
+    ok(!state.pinned || state.open, 'a grab requires a page');
+    ok(!state.suppressed || state.hovered, 'suppression ends on exit');
+    ok(!state.drag || face.tag === 'drop', 'drop owns the front');
+    ok(state.drag || state.passing === null || face.tag === state.passing.kind, 'front matches face');
+    ok(!state.openAt || state.hovered && !state.suppressed && !state.open, 'hover deadline only while peeking');
+    ok(!state.closeAt || state.open && !state.pinned && !state.held && !state.hovered, 'grace only outside');
+    ok(!state.fullscreen || !state.open, 'no card in fullscreen');
+    ok(state.passing === null || state.open === null, 'nothing covers a page');
     ok(event.gesture?.tag !== 'wind' || previousState.countdown !== null || state.countdown === null,
         'wind never starts a countdown');
     ok(commands.filter(({ action }) => action === 'complete').length <= 1, 'completion is announced once');
@@ -479,7 +621,7 @@ test('every wake makes progress until the island is quiet', () => {
         ok(++wakes < 100, 'wakes must terminate');
         driver.wakeAfter(driver.wakeAt - driver.at);
     }
-    equal(driver.face.tag, 'rest');
+    equal(driver.face.tag, 'idle');
 });
 
 function manualClock() {
@@ -543,7 +685,7 @@ function conductorRig({ onPerform = () => {}, onRender = () => {}, onAttach = ()
 
 test('conductor delivers signals emitted while the desk attaches', () => {
     const rig = conductorRig({ onAttach: emit => emit(mediaSignal()) });
-    equal([rig.conductor.getFace().tag, rig.faces], ['compact', ['compact', 'compact']]);
+    equal([rig.conductor.getFace().tag, rig.faces], ['compact-media', ['compact-media', 'compact-media']]);
 });
 
 test('conductor finishes an event before handling reentrant ones', () => {
@@ -557,8 +699,8 @@ test('conductor finishes an event before handling reentrant ones', () => {
         },
     });
     order.length = 0;
-    rig.touch({ tag: 'press', target: 'clock' });
-    equal(order, ['render rest', 'begin calendar', 'end calendar', 'render level']);
+    rig.touch({ tag: 'press', target: 'calendar' });
+    equal(order, ['render idle', 'begin calendar', 'end calendar', 'render level']);
 });
 
 test('conductor keeps one wake and drives a countdown to completion', () => {
@@ -571,7 +713,7 @@ test('conductor keeps one wake and drives a countdown to completion', () => {
     equal(rig.commands.map(({ action }) => action), ['complete', 'persist']);
     equal([rig.conductor.getFace().tag, rig.clock.pending()], ['elapsed', 1]);
     rig.clock.advance(60_000);
-    equal([rig.conductor.getFace().tag, rig.clock.pending()], ['rest', 0]);
+    equal([rig.conductor.getFace().tag, rig.clock.pending()], ['idle', 0]);
 });
 
 test('conductor never lets event time run backwards', () => {
@@ -601,7 +743,7 @@ test('conductor runs without a desk that failed to attach', () => {
     const rig = conductorRig({ onAttach: () => { throw new Error('desk failed'); } });
     equal(rig.errors, ['desk failed']);
     rig.touch({ tag: 'toggle' });
-    equal(rig.conductor.getFace().tag, 'countdown');
+    equal(rig.conductor.getFace().tag, 'clock');
 });
 
 test('conductor caps its mailbox', () => {
@@ -616,7 +758,7 @@ test('conductor caps its mailbox', () => {
         },
     });
     const before = rig.faces.length;
-    rig.touch({ tag: 'press', target: 'clock' });
+    rig.touch({ tag: 'press', target: 'calendar' });
     equal([rig.faces.length - before, rig.errors.length], [1 + TIMINGS.maxMailboxSize, 10]);
 });
 
@@ -630,8 +772,8 @@ test('conductor stop is idempotent and returns the carried countdown', () => {
     equal([rig.detached, rig.unmounted, rig.clock.pending()], [1, 1, 0]);
     const rendered = rig.faces.length;
     rig.emit(level());
-    equal([rig.faces.length, rig.conductor.getFace().tag], [rendered, 'rest']);
-    equal(conductorRig({ initialState: carried }).conductor.getFace().trail.remainingMs, MINUTE);
+    equal([rig.faces.length, rig.conductor.getFace().tag], [rendered, 'idle']);
+    equal(conductorRig({ initialState: carried }).conductor.getFace().countdown.remainingMs, MINUTE);
 });
 
 test('stopping from inside a command leaves no wake behind', () => {
@@ -641,95 +783,142 @@ test('stopping from inside a command leaves no wake behind', () => {
     equal([rig.commands.length, rig.detached, rig.clock.pending()], [1, 1, 0]);
 });
 
-const metrics = (overrides = {}) => ({
-    monitorX: 0,
-    monitorY: 0,
-    monitorWidth: 1920,
-    panelHeight: 32,
-    clockX: 907,
-    clockWidth: 107,
-    leftEdge: 80,
-    rightEdge: 1800,
-    scaleFactor: 1,
-    ...overrides,
+test('press during peek cancels the hover wake and pins immediately', () => {
+    const d = island().sense(mediaSignal()).touch({ tag: 'enter' }).after(90).touch({ tag: 'press' });
+    equal([d.state.openAt, d.state.pinned, d.face.tag], [null, true, 'media']);
+    equal(d.touch({ tag: 'leave' }).wakeAfter(800).face.tag, 'media');
 });
-const anchoredFaces = {
-    media: { tag: 'compact', lead: {}, trail: null },
-    countdown: { tag: 'compact', lead: null, trail: {} },
-    both: { tag: 'compact', lead: {}, trail: {} },
-    level: { tag: 'level' },
-    status: { tag: 'status' },
-    elapsed: { tag: 'elapsed' },
-};
-const compactWings = { media: [128, 40], countdown: [36, 64], both: [128, 84] };
-const desktops = {
-    standard: metrics(),
-    fractional: metrics({ clockX: 906.6667, clockWidth: 106.3333 }),
-    offset: metrics({ monitorX: 1920, monitorY: 200, clockX: 2827, leftEdge: 2000, rightEdge: 3700 }),
-    scaled: metrics({ monitorWidth: 3840, panelHeight: 64, clockX: 1813, clockWidth: 214, rightEdge: 3600, scaleFactor: 2 }),
-    narrow: metrics({ monitorWidth: 480, clockX: 187, clockWidth: 107, leftEdge: 90, rightEdge: 380 }),
-    crowded: metrics({ monitorWidth: 320, clockX: 107, clockWidth: 107, leftEdge: 104, rightEdge: 216 }),
-};
 
-for (const [desktopName, desktop] of Object.entries(desktops)) {
-    test(`the clock never moves on the ${desktopName} desktop`, () => {
-        for (const [faceName, face] of Object.entries(anchoredFaces)) {
-            const layout = computeLayout(face, desktop);
-            ok(layout.x + layout.clockOffsetX === desktop.clockX, `${faceName} moved the clock`);
-            if (face.tag !== 'compact')
-                equal(layout.leadWidth, layout.trailWidth, `${faceName} is not symmetric`);
-            equal(layout.width, desktop.clockWidth + layout.leadWidth + layout.trailWidth, `${faceName} width`);
-            equal([layout.leadWidth % 4, layout.trailWidth % 4], [0, 0], `${faceName} is off the 4px grid`);
-            equal(layout.visible, true);
-            if (layout.leadWidth > 0)
-                ok(layout.x >= desktop.leftEdge + 8, `${faceName} covers the left panel`);
-            if (layout.trailWidth > 0)
-                ok(layout.x + layout.width <= desktop.rightEdge - 8, `${faceName} covers the right panel`);
+test('Escape suppresses only until genuine exit', () => {
+    const d = island().touch({ tag: 'enter' }).wakeAfter(200);
+    equal(d.state.guardUntil, d.at + 180);
+    d.touch({ tag: 'close' }).touch({ tag: 'enter' }).wakeAfter(500);
+    equal([d.face.tag, d.state.suppressed, d.wakeAt], ['idle', true, null]);
+    equal(d.touch({ tag: 'leave' }).touch({ tag: 'enter' }).wakeAfter(200).face.tag, 'clock');
+    d.touch({ tag: 'leave' }).touch({ tag: 'close' });
+    equal(d.state.suppressed, false);
+});
+
+test('held mouse button cannot hover-open', () => {
+    const d = island().sense(mediaSignal()).touch({ tag: 'enter', buttons: true });
+    equal([d.wakeAt, d.face.tag], [null, 'compact-media']);
+});
+
+for (const reason of ['overview', 'menuOpen', 'fullscreen']) {
+    test(`${reason} cancels hover, press and pending deadlines`, () => {
+        const d = island().sense(mediaSignal()).touch({ tag: 'enter' });
+        d.touch({ tag: 'environment', [reason]: true }).touch({ tag: 'press' });
+        equal([d.wakeAt, d.state.held, d.state.open, d.state.suppressed], [null, false, null, true]);
+        d.touch({ tag: 'environment', [reason]: false }).wakeAfter(300);
+        equal(d.face.tag, 'compact-media');
+    });
+}
+
+test('fullscreen sleeps to the countdown deadline and announces exactly once', () => {
+    const d = island().sense(runningSignal(START + MINUTE)).sense(mediaSignal());
+    d.touch({ tag: 'open', kind: 'media' }).touch({ tag: 'scrub', active: true });
+    d.touch({ tag: 'environment', fullscreen: true });
+    equal([d.state.held, d.wakeAt], [false, START + MINUTE]);
+    equal(d.wakeAfter(MINUTE).commands.map(c => c.action), ['complete', 'persist']);
+    equal(d.wake().commands, []);
+});
+
+test('elapsed closes a hover card and holds while inside', () => {
+    const d = island().sense(runningSignal(START + 800)).touch({ tag: 'enter' }).wakeAfter(200);
+    equal(d.face.tag, 'utility');
+    d.wakeAfter(600);
+    equal([d.face.tag, d.state.open, d.state.openAt, d.state.held, d.wakeAt], ['elapsed', null, null, true, null]);
+    d.touch({ tag: 'leave' }).wakeAfter(8000);
+    equal(d.face.tag, 'idle');
+});
+
+test('hovered notice interrupts the peek deadline without opening a card', () => {
+    const d = island().sense(mediaSignal()).touch({ tag: 'enter' }).sense(notice());
+    equal([d.state.openAt, d.wakeAt, d.state.held], [null, null, true]);
+    equal(d.touch({ tag: 'close' }).state.held, false);
+});
+
+test('scrub release outside starts fresh grace', () => {
+    const d = island().sense(mediaSignal()).touch({ tag: 'enter' }).wakeAfter(200);
+    d.touch({ tag: 'scrub', active: true }).touch({ tag: 'leave' }).wakeAfter(500);
+    equal(d.face.tag, 'media');
+    d.touch({ tag: 'scrub', active: false });
+    equal(d.wakeAfter(380).face.tag, 'compact-media');
+});
+
+test('switching page cancels scrub and preserves hover ownership', () => {
+    const d = island().sense(mediaSignal()).touch({ tag: 'enter' }).wakeAfter(200);
+    d.touch({ tag: 'scrub', active: true }).touch({ tag: 'swipe', step: -1 });
+    equal([d.face.tag, d.state.held, d.state.pinned], ['clock', false, false]);
+});
+
+test('failed grab demotes to hover or closes outside', () => {
+    const d = island().touch({ tag: 'enter' }).touch({ tag: 'press' }).touch({ tag: 'demote' });
+    equal([d.face.tag, d.state.pinned], ['clock', false]);
+    d.touch({ tag: 'leave' }).touch({ tag: 'press' }).touch({ tag: 'demote' });
+    equal(d.face.tag, 'idle');
+});
+
+test('drop owns the front and its release suppresses hover inside', () => {
+    const d = island().sense(notice()).touch({ tag: 'drag', item: { id: 'a.desktop', action: 'add' } });
+    equal(d.face.tag, 'drop');
+    d.touch({ tag: 'drag', item: null, inside: true });
+    equal([d.face.tag, d.state.suppressed], ['notice', true]);
+});
+
+const pins = ['a.desktop', 'b.desktop', 'c.desktop', 'd.desktop'];
+test('pins reject paths, duplicates and entries above capacity', () => {
+    equal(normalizePins([null, '/app.desktop', 'missing', ...pins, ...pins, 'e.desktop']), pins);
+    equal(inspectPin(pins, 'e.desktop'), 'full');
+    equal(inspectPin(pins, pins[1]), 'duplicate');
+    equal(editPins(pins, 'add', 'e.desktop'), pins);
+});
+
+test('pin order changes immutably and missing IDs remain removable', () => {
+    equal(editPins(pins, 'move', pins[3], 1), [pins[0], pins[3], pins[1], pins[2]]);
+    equal(editPins(pins, 'remove', pins[0]), pins.slice(1));
+    equal(editPins([], 'add', pins[0]), [pins[0]]);
+    equal(editPins(pins, 'move', pins[0], -1), pins);
+    const d = island().touch({ tag: 'open', kind: 'apps' }).sense({ tag: 'pins', ids: [...pins, ...pins] });
+    equal(d.face.ids, pins);
+});
+
+for (const [kind, spring] of Object.entries(SPRINGS)) {
+    test(`${kind} spring has bounded travel and settles exactly`, () => {
+        const samples = Array.from({ length: spring.duration + 1 }, (_, ms) =>
+            sampleSpring(0, 1, 0, ms, spring).value);
+        const peak = Math.max(...samples);
+        ok(peak > 1 && peak < 1.09, 'overshoot bounded');
+        if (kind === 'expand')
+            ok(peak > 1.08, 'organic overshoot');
+        equal(sampleSpring(0, 1, 0, spring.duration, spring), { value: 1, velocity: 0 });
+    });
+}
+
+test('reversal retains velocity and position', () => {
+    const mid = sampleSpring(128, 360, 0, 74, SPRINGS.expand);
+    equal(sampleSpring(mid.value, 128, mid.velocity, 0, SPRINGS.collapse), mid);
+});
+
+for (const scaleFactor of [1, 1.25, 2]) {
+    test(`all faces retain monitor center at scale ${scaleFactor}`, () => {
+        const metrics = { monitorX: -1920, monitorY: 70, monitorWidth: 1920, scaleFactor };
+        for (const [tag, w, h] of [
+            ['idle', 128, 28], ['compact-media', 160, 28], ['compact-timer', 144, 28],
+            ['split', 224, 28], ...PAGES.map(page => [page, 360, 184]),
+        ]) {
+            const layout = computeLayout({ tag }, metrics);
+            equal([layout.width, layout.height, layout.y], [w * scaleFactor, h * scaleFactor, 70 + 2 * scaleFactor]);
+            ok(Math.abs(layout.x + layout.width / 2 + 960) <= 0.5, 'center');
         }
     });
 }
 
-const wingsOf = (face, desktop) => {
-    const { leadWidth, trailWidth } = computeLayout(face, desktop);
-    return [leadWidth, trailWidth];
-};
-
-test('compact wings fit their content at every scale', () => {
-    for (const [name, wings] of Object.entries(compactWings)) {
-        equal(wingsOf(anchoredFaces[name], desktops.standard), wings, name);
-        equal(wingsOf(anchoredFaces[name], desktops.scaled), wings.map(width => width * 2), `${name} scaled`);
-    }
-});
-
-test('narrow desktops shrink wings and crowded ones close them', () => {
-    equal(wingsOf(anchoredFaces.media, desktops.narrow), [88, 40]);
-    equal(wingsOf(anchoredFaces.both, desktops.narrow), [88, 76]);
-    equal(wingsOf(anchoredFaces.status, desktops.narrow), [76, 76]);
-    for (const face of Object.values(anchoredFaces))
-        equal(wingsOf(face, desktops.crowded), [0, 0]);
-});
-
-test('rest is invisible and matches the clock', () => {
-    const { visible, x, width, clockOffsetX } = computeLayout({ tag: 'rest' }, metrics());
-    equal({ visible, x, width, clockOffsetX }, { visible: false, x: 907, width: 107, clockOffsetX: 0 });
-});
-
-test('pills sit centered inside the panel', () => {
-    const { y, height, radius } = computeLayout(anchoredFaces.level, metrics());
-    equal({ y, height, radius }, { y: 2, height: 28, radius: 14 });
-    equal(computeLayout(anchoredFaces.level, metrics({ panelHeight: 24 })).height, 20);
-});
-
-test('expanded faces center on the clock and stay on the monitor', () => {
-    for (const [tag, width, height] of [['media', 360, 176], ['countdown', 360, 136], ['notice', 344, 64]]) {
-        const layout = computeLayout({ tag }, metrics());
-        equal([layout.mode, layout.y, layout.width, layout.height], ['expanded', 2, width, height]);
-        ok(Math.abs(layout.x + width / 2 - 960.5) <= 0.5, `${tag} is off center`);
-        for (const desktop of [metrics({ clockX: 4 }), metrics({ clockX: 1810 }), metrics({ monitorWidth: 300, clockX: 90 })]) {
-            const clamped = computeLayout({ tag }, desktop);
-            ok(clamped.x >= 8 && clamped.x + clamped.width <= desktop.monitorWidth - 8, `${tag} leaves the monitor`);
-            equal(clamped.x + clamped.clockOffsetX, desktop.clockX);
-        }
+test('narrow panels constrain both edges symmetrically', () => {
+    for (const [leftEdge, rightEdge] of [[30, 260], [140, 370]]) {
+        const layout = computeLayout({ tag: 'media' },
+            { monitorX: 0, monitorY: 0, monitorWidth: 400, leftEdge, rightEdge });
+        equal([layout.width, layout.x], [104, 148]);
     }
 });
 

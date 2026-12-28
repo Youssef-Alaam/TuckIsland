@@ -1,15 +1,16 @@
 {
   "failures": [],
   "captured": [
-    "01-idle",
     "02-compact-media",
+    "02b-paused",
+    "02c-source-icon",
     "03-compact-timer",
     "04-split-media-timer",
     "05-osd-volume",
+    "05b-microphone",
+    "05c-brightness",
     "06-status-power",
     "07-status-bluetooth",
-    "08-expanded-media",
-    "09-expanded-timer",
     "10-timer-elapsed",
     "09b-timer-presets",
     "11-notice"

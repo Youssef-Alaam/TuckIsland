@@ -5,7 +5,7 @@ ulimit -c 0
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UUID="dynamic-island@fedora.local"
 BLUR_UUID="blur-my-shell@aunetx"
-BLUR_SOURCE="$HOME/.local/share/gnome-shell/extensions/$BLUR_UUID"
+BLUR_SOURCE="${ISLAND_BLUR_SOURCE:-$HOME/.local/share/gnome-shell/extensions/$BLUR_UUID}"
 OUTPUT_DIR="${ISLAND_OUTPUT_DIR:-$ROOT/artifacts/screenshots}"
 SHOT="13-blur-my-shell-coexistence"
 
