@@ -4,17 +4,21 @@ import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
+import { GLYPHS } from '../extension/core/glyphs.js';
+
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const BANNED_TOKENS = [
     'Shell\\.BlurEffect',
     'Clutter\\.ShaderEffect',
+    'GLSLEffect',
+    '[vh]fade',
     'add_effect(?:_with_name)?',
     'set_repeat_count',
     'repeat[_-]?count',
     'loop\\s*[:=]\\s*true',
     'repeat\\s*[:=]\\s*(?:-1|Infinity)',
     'set_loop',
-    'auto_reverse',
+    'auto[_-]?reverse',
     'createClock',
     'clockStyle',
     'updateClock',
@@ -37,8 +41,18 @@ const BANNED_TOKENS = [
     'infinite',
     'animate-pulse',
     'animate-ping',
+    'ui/slider\\.js',
 ];
 const BANNED_PATTERN = new RegExp(`\\b(?:${BANNED_TOKENS.join('|')})\\b`, 'gi');
+const FONT_STACKS = [
+    'SF Pro Display, SF Pro Text, Inter, Adwaita Sans, sans-serif',
+    'SF Pro Display, Inter, Adwaita Sans, sans-serif',
+];
+const DISPLAY_SELECTOR = '.di-hero, .di-clock';
+const ICON_HEAD = '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24">';
+const WAVE_DRIVER = 'extension/shell/wave.js';
+const WAVE_LOOP = ['auto_reverse: true,', 'repeat_count: -1,'];
+const WAVE_GUARD = 'const next = playing && actor.mapped && settings.enable_animations;';
 const EMOJI_PATTERN = /[\u{1F000}-\u{1FAFF}\u{2600}-\u{27BF}\u{FE0F}\u{1F1E6}-\u{1F1FF}\u{2B00}-\u{2BFF}]/gu;
 
 function lineAt(text, index) {
@@ -435,11 +449,27 @@ function extractCssDeclarations(text) {
     return declarations;
 }
 
-const ALLOWED_RADII = new Set([0, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28]);
+const ALLOWED_RADII = new Set([0, 1, 2, 4, 6, 8, 10, 12, 14, 16, 18, 20, 22, 24, 28]);
 const PX_PATTERN = /-?(?:\d+(?:\.\d+)?|\.\d+)px/g;
 
-function checkCss(file, text, violations) {
+function checkFonts(file, text, violations) {
+    for (const { index, 1: selector, 2: body } of text.matchAll(/([^{}]+)\{([^}]*)\}/g)) {
+        if (/letter-spacing/.test(body) && selector.trim() !== DISPLAY_SELECTOR)
+            violations.push(`${file}:${lineAt(text, index)}: letter spacing outside the display figures`);
+    }
+    return FONT_STACKS.reduce((rest, stack) => rest.replace(`font-family: ${stack};`, ''), text);
+}
+
+function checkIcon(file, text, violations) {
     checkBanned(file, text, violations);
+    if (!text.startsWith(ICON_HEAD))
+        violations.push(`${file}: icon is not drawn on the 24x24 canvas`);
+    for (const { index, 0: token } of text.matchAll(/stroke|style=|fill="(?!#ffffff")[^"]*"|<(?!\/|svg |path |clipPath )\w+/g))
+        violations.push(`${file}:${lineAt(text, index)}: "${token}" does not follow the text color in St.Icon`);
+}
+
+function checkCss(file, text, violations) {
+    checkBanned(file, checkFonts(file, text, violations), violations);
     const declarations = extractCssDeclarations(text);
     for (const declaration of declarations) {
         const property = declaration.property;
@@ -483,6 +513,26 @@ function checkShellJs(file, text, violations) {
         if (entry.value.includes(' | '))
             violations.push(`${file}:${entry.line}: pipe separator in UI string`);
     }
+    for (const { index, 1: params } of text.matchAll(/new St\.ScrollView\(\{([^}]*)\}/g)) {
+        if (!/enable_mouse_scrolling:\s*false/.test(params))
+            violations.push(`${file}:${lineAt(text, index)}: scroll view keeps its own mouse scrolling`);
+    }
+}
+
+function checkWaveDriver(file, text, violations) {
+    for (const required of [...WAVE_LOOP, WAVE_GUARD]) {
+        if (text.split(required).length !== 2)
+            violations.push(`${file}: the playing wave needs exactly one "${required}"`);
+    }
+    return WAVE_LOOP.reduce((rest, allowed) => rest.replace(allowed, ''), text);
+}
+
+function checkBoundary(file, text, violations) {
+    const allowed = /^extension\/(?:extension\.js|sources\/session\.js|shell\/home\.js)$/;
+    for (const { index, 0: call } of text.matchAll(/createSession|session\.(?:lock|suspend|powerOff|screenshot|openSettings)|activate(?:LockScreen|Suspend|PowerOff)/g)) {
+        if (!allowed.test(file))
+            violations.push(`${file}:${lineAt(text, index)}: system action "${call}" outside the Action Panel`);
+    }
 }
 
 const violations = [];
@@ -494,7 +544,21 @@ for (const path of readdirSync(extension, { recursive: true }).sort()) {
         continue;
     const full = join(extension, path);
     const check = path.endsWith('.css') ? checkCss : checkShellJs;
-    check(relative(ROOT, full), readFileSync(full, 'utf8'), violations);
+    const file = relative(ROOT, full);
+    const text = readFileSync(full, 'utf8');
+    check(file, file === WAVE_DRIVER ? checkWaveDriver(file, text, violations) : text, violations);
+    checkBoundary(file, text, violations);
+    checked++;
+}
+
+const icons = readdirSync(join(extension, 'icons')).sort();
+const expected = GLYPHS.map(glyph => `di-${glyph}-symbolic.svg`).sort();
+for (const name of new Set([...icons, ...expected])) {
+    if (!icons.includes(name) || !expected.includes(name))
+        violations.push(`extension/icons/${name}: icon files and GLYPHS disagree`);
+}
+for (const name of icons) {
+    checkIcon(`extension/icons/${name}`, readFileSync(join(extension, 'icons', name), 'utf8'), violations);
     checked++;
 }
 

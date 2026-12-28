@@ -9,6 +9,7 @@ import Cairo from 'cairo';
 import { ExtensionState } from 'resource:///org/gnome/shell/misc/extensionUtils.js';
 import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 const UUID = 'dynamic-island@fedora.local';
@@ -17,8 +18,10 @@ const WITH_BLUR = GLib.getenv('ISLAND_WITH_BLUR') === '1';
 const SHOT_PATH = GLib.getenv('ISLAND_SHOT');
 const ASSET_DIR = GLib.getenv('ISLAND_ASSET_DIR');
 const RESULT_PATH = GLib.getenv('ISLAND_RESULT');
+const SCRATCH_PATH = GLib.build_filenamev([ASSET_DIR, 'scratch.png']);
 const SETTLE_MS = 600;
 const POLL_MS = 10;
+const CARDS = ['media', 'home', 'notifications', 'calendar', 'utility'];
 const STRESS_CYCLES = 5;
 const MID_ANIMATION_MS = 60;
 const CLIENT_TITLE = 'island-fullscreen-client';
@@ -34,6 +37,9 @@ window.present();
 loop.run();
 `;
 
+const WALLPAPER = [[0.16, 0.42, 0.55], [0.86, 0.45, 0.24], [0.93, 0.78, 0.45], [0.2, 0.28, 0.42]];
+const STRIPE_WIDTH = 160;
+
 const failures = [];
 
 function note(message) {
@@ -48,6 +54,8 @@ function check(condition, message) {
 }
 
 const controller = () => Main.extensionManager.lookup(UUID)?.stateObj?.getController() ?? null;
+const islandSettings = () => Main.extensionManager.lookup(UUID).stateObj.getSettings();
+const activities = () => Main.panel.statusArea.activities;
 const dateMenu = () => Main.panel.statusArea.dateMenu;
 const faceTag = () => controller().getFace().tag;
 const islandRoot = () => controller().getHost().getRoot();
@@ -87,6 +95,14 @@ function byStyleClass(actor, name) {
         child instanceof St.Widget && child.has_style_class_name(name)) ?? null;
 }
 
+function blurSurface() {
+    return descendants(Main.layoutManager.panelBox).find(actor => actor.name === 'bms-panel-blurred-widget');
+}
+
+function activeWaves() {
+    return descendants(islandRoot()).filter(actor => actor.get_transition('wave')?.is_playing()).length;
+}
+
 function box(actor) {
     const [x, y] = actor.get_transformed_position();
     const [width, height] = actor.get_transformed_size();
@@ -104,11 +120,10 @@ function drawImage(name, width, height, paint) {
 }
 
 function drawWallpaper() {
-    const colors = [[0.16, 0.42, 0.55], [0.86, 0.45, 0.24], [0.93, 0.78, 0.45], [0.2, 0.28, 0.42]];
     return drawImage('wallpaper.png', 1920, 1080, cr => {
         for (let column = 0; column < 12; column++) {
-            cr.setSourceRGB(...colors[column % colors.length]);
-            cr.rectangle(column * 160, 0, 160, 1080);
+            cr.setSourceRGB(...WALLPAPER[column % WALLPAPER.length]);
+            cr.rectangle(column * STRIPE_WIDTH, 0, STRIPE_WIDTH, 1080);
             cr.fill();
         }
     });
@@ -149,6 +164,23 @@ function fillIsland(artUrl) {
     touch({ tag: 'timer', action: 'start', minutes: 25 });
 }
 
+function createPointer() {
+    const seat = global.stage.context.get_backend().get_default_seat();
+    const device = seat.create_virtual_device(Clutter.InputDeviceType.POINTER_DEVICE);
+    const move = async (x, y) => {
+        device.notify_absolute_motion(GLib.get_monotonic_time(), x, y);
+        await Scripting.sleep(80);
+    };
+    const click = async (x, y) => {
+        await move(x, y);
+        for (const state of [Clutter.ButtonState.PRESSED, Clutter.ButtonState.RELEASED]) {
+            device.notify_button(GLib.get_monotonic_time(), Clutter.BUTTON_PRIMARY, state);
+            await Scripting.sleep(80);
+        }
+    };
+    return { move, click };
+}
+
 function createKeyboard() {
     const seat = global.stage.context.get_backend().get_default_seat();
     const device = seat.create_virtual_device(Clutter.InputDeviceType.KEYBOARD_DEVICE);
@@ -167,7 +199,7 @@ function createKeyboard() {
 function checkIsland(name, tag) {
     const island = controller();
     const stage = island.getHost().getStageContainer();
-    const card = tag === 'media';
+    const card = CARDS.includes(tag);
     check(faceTag() === tag, `${name}: face is ${faceTag()}, expected ${tag}`);
     check(stage.mapped && stage.opacity === 255, `${name}: island is not shown`);
     check(dateMenu().container.opacity === 0, `${name}: stock clock shows through the island`);
@@ -193,13 +225,13 @@ function checkBlurActive(name) {
         return;
     const state = Main.extensionManager.lookup(BLUR_UUID)?.state;
     check(state === ExtensionState.ACTIVE, `${name}: ${BLUR_UUID} state is ${state}`);
-    const surface = descendants(Main.layoutManager.panelBox)
-        .find(actor => actor.name === 'bms-panel-blurred-widget');
-    check(surface?.mapped, `${name}: the panel blur is not mapped`);
+    const surface = blurSurface();
+    check(surface, `${name}: ${BLUR_UUID} has no panel blur`);
+    check(Boolean(surface?.mapped) !== islandSettings().get_boolean('minimal-top-bar'),
+        `${name}: the panel blur mapped state is ${surface?.mapped}`);
 }
 
-function countPanelColors(path) {
-    const pixbuf = GdkPixbuf.Pixbuf.new_from_file(path);
+function countPanelColors(pixbuf) {
     const pixels = pixbuf.get_pixels();
     const colors = new Set();
     for (let column = 0; column < pixbuf.get_width(); column++) {
@@ -209,16 +241,144 @@ function countPanelColors(path) {
     return colors.size;
 }
 
-async function captureCard() {
-    const { y, height } = controller().getLayout();
-    const stream = Gio.File.new_for_path(SHOT_PATH)
-        .replace(null, false, Gio.FileCreateFlags.NONE, null);
+async function captureTop(path, height) {
+    const stream = Gio.File.new_for_path(path).replace(null, false, Gio.FileCreateFlags.NONE, null);
     const { width } = Main.layoutManager.primaryMonitor;
-    await new Shell.Screenshot().screenshot_area(0, 0, width, y + height + 40, stream);
+    await new Shell.Screenshot().screenshot_area(0, 0, width, height, stream);
     stream.close(null);
-    const colors = countPanelColors(SHOT_PATH);
-    check(colors > 32, `screenshot: panel shows ${colors} colors, so no blurred wallpaper is behind it`);
-    note(`screenshot: panel row has ${colors} colors`);
+    return GdkPixbuf.Pixbuf.new_from_file(path);
+}
+
+function countForeignPixels(pixbuf) {
+    const pixels = pixbuf.get_pixels();
+    const skipped = [box(activities().container), box(islandRoot())];
+    let foreign = 0;
+    let sampled = 0;
+    for (let row = 0; row < Main.panel.height; row++) {
+        for (let column = 0; column < pixbuf.get_width(); column++) {
+            const edge = column % STRIPE_WIDTH;
+            const covered = skipped.some(({ x, width }) => column >= x - 2 && column < x + width + 2);
+            if (covered || edge < 2 || edge > STRIPE_WIDTH - 3)
+                continue;
+            const offset = row * pixbuf.get_rowstride() + column * pixbuf.get_n_channels();
+            const wanted = WALLPAPER[Math.floor(column / STRIPE_WIDTH) % WALLPAPER.length];
+            sampled++;
+            if (wanted.some((value, channel) => Math.abs(pixels[offset + channel] - value * 255) > 2))
+                foreign++;
+        }
+    }
+    return { foreign, sampled };
+}
+
+async function checkWallpaper(name, path = SCRATCH_PATH, height = Main.panel.height) {
+    const { foreign, sampled } = countForeignPixels(await captureTop(path, height));
+    check(sampled > 30000 && foreign === 0, `${name}: ${foreign} of ${sampled} bar pixels are not wallpaper`);
+    note(`${name}: ${sampled - foreign} of ${sampled} bar pixels show plain wallpaper`);
+}
+
+function picks(actor) {
+    const { x, y, width, height } = box(actor);
+    return actor.contains(global.stage.get_actor_at_pos(Clutter.PickMode.REACTIVE, x + width / 2, y + height / 2));
+}
+
+function checkMinimal(name) {
+    const { quickSettings } = Main.panel.statusArea;
+    check(Main.panel.has_style_class_name('di-panel-transparent'), `${name}: the panel is not transparent`);
+    check(Main.panel._rightBox.opacity === 0 && !picks(quickSettings), `${name}: the right side is still there`);
+    check(quickSettings.mapped && !quickSettings.can_focus, `${name}: quick settings are unmapped or focusable`);
+    check(activities().mapped && activities().get_paint_opacity() === 255 && activities().can_focus &&
+        picks(activities()), `${name}: the workspace switcher is not usable`);
+    checkBlurActive(name);
+}
+
+function checkStock(name) {
+    const { quickSettings } = Main.panel.statusArea;
+    check(!Main.panel.has_style_class_name('di-panel-transparent'), `${name}: the panel class was left behind`);
+    check(Main.panel._rightBox.opacity === 255 && picks(quickSettings) && quickSettings.can_focus,
+        `${name}: the right side was not restored`);
+    check(!WITH_BLUR || blurSurface()?.mapped, `${name}: the panel blur was not restored`);
+}
+
+async function checkStockPixels(name) {
+    if (!WITH_BLUR)
+        return;
+    const colors = countPanelColors(await captureTop(SCRATCH_PATH, Main.panel.height));
+    check(colors > 32, `${name}: panel shows ${colors} colors, so no blurred wallpaper is behind it`);
+    note(`${name}: panel row has ${colors} colors`);
+}
+
+async function checkIndicators() {
+    const add = (role, side) => {
+        const indicator = new PanelMenu.Button(0, role);
+        indicator.add_child(new St.Icon({ icon_name: 'dialog-information-symbolic', style_class: 'system-status-icon' }));
+        return Main.panel.addToStatusArea(role, indicator, side === 'left' ? 1 : 0, side);
+    };
+    const doomed = ['left', 'right'].map(side => add(`island-doomed-${side}`, side));
+    const [left, right] = ['left', 'right'].map(side => add(`island-kept-${side}`, side));
+    await settle();
+    check(left.container.opacity === 0 && !left.can_focus && !picks(left), 'late indicator: visible on the left');
+    check(!right.can_focus && !picks(right), 'late indicator: usable on the right');
+    await checkWallpaper('late indicators');
+    doomed.forEach(indicator => indicator.destroy());
+    islandSettings().set_boolean('minimal-top-bar', false);
+    await settle();
+    check([left, right].every(indicator => indicator.can_focus && picks(indicator) &&
+        indicator.get_paint_opacity() === 255), 'late indicator: not restored');
+    left.destroy();
+    right.destroy();
+    islandSettings().set_boolean('minimal-top-bar', true);
+    await settle();
+}
+
+async function checkTopBar(press, pointer) {
+    checkMinimal('minimal bar');
+    await checkWallpaper('minimal bar');
+
+    const { x, y, width, height } = box(activities());
+    for (const shown of [true, false]) {
+        await pointer.click(x + width / 2, y + height / 2);
+        await settle(1000);
+        check(Main.overview.visible === shown, `workspace switcher: overview visible is ${!shown}`);
+    }
+    await pointer.move(300, 700);
+    await settle();
+    checkMinimal('after overview');
+    await checkWallpaper('after overview');
+
+    await press(Clutter.KEY_Super_L, Clutter.KEY_s);
+    await settle();
+    check(Main.panel.statusArea.quickSettings.menu.isOpen, 'Super+S did not open quick settings');
+    Main.panel.closeQuickSettings();
+    await settle();
+
+    await checkIndicators();
+    islandSettings().set_boolean('minimal-top-bar', false);
+    await settle(1000);
+    checkStock('toggled off');
+    await checkStockPixels('toggled off');
+
+    if (WITH_BLUR) {
+        islandSettings().set_boolean('minimal-top-bar', true);
+        Main.extensionManager.disableExtension(BLUR_UUID);
+        await waitFor(() => !blurSurface(), 'the panel blur is gone');
+        await settle();
+        await checkWallpaper('without blur');
+        Main.extensionManager.enableExtension(BLUR_UUID);
+        await waitFor(blurSurface, 'the panel blur is back');
+        await settle(1000);
+        checkMinimal('blur enabled second');
+        await checkWallpaper('blur enabled second');
+    }
+    islandSettings().set_boolean('minimal-top-bar', true);
+    await settle(1000);
+
+    await disableIsland();
+    await settle(1000);
+    checkStock('disabled');
+    await checkStockPixels('disabled');
+    await enableIsland();
+    await settle(1000);
+    checkMinimal('enabled again');
 }
 
 async function checkRendering() {
@@ -227,16 +387,29 @@ async function checkRendering() {
     checkIsland('split pill', 'split');
     for (const name of ['di-bars', 'di-figure'])
         check(byStyleClass(islandRoot(), name)?.mapped, `split pill: ${name} is missing`);
+    check(activeWaves() === 3, `split pill: ${activeWaves()} bars are moving`);
 
     touch({ tag: 'open', kind: 'media' });
     await settle();
     checkBlurActive('media card');
     checkIsland('media card', 'media');
-    if (WITH_BLUR)
-        await captureCard();
+    if (WITH_BLUR) {
+        const { y, height } = controller().getLayout();
+        await checkWallpaper('screenshot', SHOT_PATH, y + height + 40);
+    }
+    for (const kind of ['calendar', 'notifications', 'home']) {
+        touch({ tag: 'open', kind });
+        if (kind === 'home')
+            touch({ tag: 'floor', floor: 1 });
+        await settle();
+        checkBlurActive(`${kind} card`);
+        checkIsland(`${kind} card`, kind);
+    }
+    check(controller().subscriptions() > 0, 'the action panel subscribed to nothing');
     touch({ tag: 'close' });
     await settle();
     checkIsland('closed card', 'split');
+    check(controller().subscriptions() === 0, 'closing left live subscriptions');
 }
 
 const findClient = () => global.get_window_actors()
@@ -259,6 +432,7 @@ function checkCovered(name) {
     check(controller().getState().open === null, `${name}: card is still open`);
     check(Main.modalCount === 0, `${name}: modal count is ${Main.modalCount}`);
     check(!bannersBlocked(), `${name}: banners are still blocked`);
+    check(activeWaves() === 0, `${name}: the playing wave is still running`);
 }
 
 async function checkFullscreen(press) {
@@ -373,6 +547,7 @@ function checkRemoved(name) {
     check(dateMenu().container.opacity === 255, `${name}: stock clock was not restored`);
     check(Main.modalCount === 0, `${name}: modal count is ${Main.modalCount}`);
     check(!bannersBlocked(), `${name}: banners are still blocked`);
+    checkStock(name);
 }
 
 async function disableIsland() {
@@ -395,7 +570,8 @@ async function checkStress(artUrl) {
         await enableIsland();
         check(countActors().islands === 1, `${name}: ${countActors().islands} islands after enable`);
         fillIsland(artUrl);
-        touch({ tag: 'open', kind: cycle % 2 ? 'media' : 'utility' });
+        const { subscriptions } = controller();
+        touch({ tag: 'open', kind: CARDS[cycle % CARDS.length] });
         await Scripting.sleep(MID_ANIMATION_MS);
         if (cycle % 2 === 0) {
             touch({ tag: 'close' });
@@ -404,6 +580,7 @@ async function checkStress(artUrl) {
         check(controller().running(), `${name}: no animation was running at disable`);
         await disableIsland();
         checkRemoved(name);
+        check(subscriptions() === 0, `${name}: ${subscriptions()} live subscriptions after disable`);
     }
 
     await settle();
@@ -430,6 +607,7 @@ async function scenario() {
         throw new Error(`the island is not running: ${Main.extensionManager.lookup(UUID)?.error}`);
 
     const press = createKeyboard();
+    await checkTopBar(press, createPointer());
     fillIsland(artUrl);
     await checkRendering();
     await checkFullscreen(press);

@@ -5,6 +5,8 @@ import St from 'gi://St';
 
 import { clampText, formatClockDuration, formatPercent } from '../core/format.js';
 import { PRESS_SCALE } from '../core/tokens.js';
+import { islandIcon } from './icons.js';
+import { createWave } from './wave.js';
 
 const PRESS_MS = 100;
 const TONES = ['positive', 'warning', 'critical'];
@@ -26,14 +28,20 @@ export function setText(label, value) {
         label.text = text;
 }
 
-function setIcon(icon, source, fallback) {
-    const value = source || fallback;
+export function setIcon(icon, source, fallback) {
+    const value = islandIcon(source || fallback);
     if (typeof value === 'string') {
         if (icon.icon_name !== value)
             icon.icon_name = value;
     } else if (icon.gicon !== value) {
         icon.gicon = value;
     }
+}
+
+export function createIcon(source, styleClass = 'di-icon', params = {}) {
+    const icon = new St.Icon({ style_class: styleClass, ...params });
+    setIcon(icon, source);
+    return icon;
 }
 
 function setTone(actor, tone) {
@@ -73,7 +81,7 @@ export function addPressFeedback(button) {
 }
 
 export function createIconButton(iconName, accessibleName, onClick, styleClass = 'di-icon-button') {
-    const icon = new St.Icon({ icon_name: iconName, style_class: 'di-icon' });
+    const icon = createIcon(iconName);
     const button = new St.Button({
         style_class: styleClass,
         child: icon,
@@ -111,9 +119,7 @@ function localArtUri(url) {
 }
 
 export function createArt(styleClass) {
-    const fallback = new St.Icon({
-        icon_name: 'audio-x-generic-symbolic',
-        style_class: 'di-art-fallback',
+    const fallback = createIcon('music', 'di-art-fallback', {
         x_align: Clutter.ActorAlign.CENTER,
         y_align: Clutter.ActorAlign.CENTER,
         x_expand: true,
@@ -127,7 +133,7 @@ export function createArt(styleClass) {
     actor.add_child(fallback);
     let current;
     const update = (url, icon) => {
-        setIcon(fallback, icon, 'audio-x-generic-symbolic');
+        setIcon(fallback, icon, 'music');
         if (url === current)
             return;
         current = url;
@@ -143,23 +149,18 @@ export function createArt(styleClass) {
 export function createCompact(apps) {
     const actor = createRow('di-compact');
     const art = createArt('di-art-compact');
-    const playback = createRow('di-bars', { y_align: Clutter.ActorAlign.CENTER });
-    [8, 16, 12].forEach(height => {
-        const bar = new St.Widget({ style_class: 'di-bar', y_align: Clutter.ActorAlign.CENTER });
-        bar.set_style(`height: ${height}px;`);
-        playback.add_child(bar);
-    });
-    const pause = new St.Icon({ icon_name: 'media-playback-pause-symbolic', style_class: 'di-icon' });
-    const alarm = new St.Icon({ style_class: 'di-icon' });
+    const wave = createWave();
+    const pause = createIcon('media-pause');
+    const alarm = createIcon('timer');
     const time = createLabel('di-figure');
     const space = () => new St.Widget({ x_expand: true });
     const left = space();
     const right = space();
-    for (const child of [art.actor, left, playback, pause, right, alarm, time])
+    for (const child of [art.actor, left, wave.actor, pause, right, alarm, time])
         actor.add_child(child);
     const update = ({ media, countdown }) => {
         art.actor.visible = left.visible = Boolean(media);
-        playback.visible = Boolean(media?.playing);
+        wave.update(Boolean(media?.playing));
         pause.visible = Boolean(media && !media.playing);
         right.visible = Boolean(media && countdown);
         time.visible = alarm.visible = Boolean(countdown);
@@ -168,7 +169,7 @@ export function createCompact(apps) {
         if (media)
             art.update(media.artUrl, apps.resolve(media.desktopId)?.get_app_info()?.get_icon());
         if (countdown) {
-            alarm.icon_name = countdown.running ? 'alarm-symbolic' : 'media-playback-pause-symbolic';
+            setIcon(alarm, countdown.running ? 'timer' : 'media-pause');
             setText(time, formatClockDuration(countdown.remainingMs));
         }
     };
@@ -189,14 +190,14 @@ export function createFeedback(emit) {
     fill.add_constraint(new Clutter.BindConstraint({ source: track, coordinate: Clutter.BindCoordinate.SIZE }));
     track.add_child(fill);
     const figure = createLabel('di-figure');
-    const dismiss = createIconButton('window-close-symbolic', 'Dismiss',
+    const dismiss = createIconButton('close', 'Dismiss',
         () => emit({ tag: 'dismiss' })).button;
     for (const child of [icon, text, track, figure, dismiss])
         actor.add_child(child);
     const update = face => {
         const level = face.tag === 'level';
         const elapsed = face.tag === 'elapsed';
-        setIcon(icon, face.icon, elapsed ? 'alarm-symbolic' : 'dialog-information-symbolic');
+        setIcon(icon, face.icon, elapsed ? 'timer' : 'bell');
         setTone(icon, elapsed ? 'warning' : face.tone);
         setTone(figure, face.tone);
         track.visible = level;
@@ -214,29 +215,6 @@ export function createFeedback(emit) {
             setText(figure, face.figure);
         }
         actor.accessible_name = [face.label || face.title, detail.text, figure.text].filter(Boolean).join(' ');
-    };
-    return { actor, update };
-}
-
-export function createDots(pages) {
-    const row = createRow('di-dots', {
-        x_expand: true,
-        x_align: Clutter.ActorAlign.CENTER,
-        y_align: Clutter.ActorAlign.START,
-    });
-    const dots = pages.map(() => {
-        const dot = new St.Widget({ style_class: 'di-dot' });
-        row.add_child(dot);
-        return dot;
-    });
-    const actor = new St.Bin({ style_class: 'di-pager', child: row, visible: false });
-    const update = page => {
-        dots.forEach((dot, index) => {
-            if (index === page)
-                dot.add_style_pseudo_class('selected');
-            else
-                dot.remove_style_pseudo_class('selected');
-        });
     };
     return { actor, update };
 }

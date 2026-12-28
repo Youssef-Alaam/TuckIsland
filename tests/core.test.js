@@ -1,19 +1,31 @@
+import {
+    monthGrid,
+    nextMidnight,
+    sameMonth,
+    shiftMonth,
+    startOfDay,
+} from '../extension/core/calendar.js';
 import { previewClip, rememberClip } from '../extension/core/clips.js';
 import { createConductor } from '../extension/core/conductor.js';
+import { nextProfile, nextSource, showsLevel, stepVolume, volumeIcon } from '../extension/core/controls.js';
+import { newestFirst, plainBody, relativeTime } from '../extension/core/feed.js';
 import {
     clampText,
     formatClockDuration,
     formatPercent,
     formatSignedRemaining,
 } from '../extension/core/format.js';
-import { computeLayout } from '../extension/core/geometry.js';
+import { computeLayout, withinRect } from '../extension/core/geometry.js';
+import { glyphFor } from '../extension/core/glyphs.js';
 import { createInitialState, step } from '../extension/core/island.js';
 import { editPins, inspectPin, normalizePins } from '../extension/core/pins.js';
+import { acceptsGesture, acceptsSignal } from '../extension/core/remote.js';
+import { createScrollAxis, verticalOwner } from '../extension/core/scrollAxis.js';
 import { sampleSpring } from '../extension/core/spring.js';
-import { createSwipe } from '../extension/core/swipe.js';
 import { editTodos, parseTodos } from '../extension/core/todos.js';
-import { MAX_CLIPS, MAX_TODOS, PAGES, SPRINGS, TIMINGS, WIDGETS } from '../extension/core/tokens.js';
+import { MAX_CLIPS, MAX_NOTIFICATIONS, MAX_TODOS, PAGES, SPRINGS, TIMINGS, WIDGETS } from '../extension/core/tokens.js';
 import { Scope } from '../extension/shell/scope.js';
+import { countSubscriptions, createLive } from '../extension/sources/live.js';
 
 const tests = [];
 const test = (name, run) => tests.push({ name, run });
@@ -93,25 +105,25 @@ test('island rests with nothing active', () => {
 test('idle hover peeks and then opens Time & Date after 200 ms', () => {
     const d = island().touch({ tag: 'enter' });
     equal([d.face.tag, d.wakeAt], ['peek', START + 200]);
-    equal(d.wakeAfter(200).face, { tag: 'clock', minute: START - START % MINUTE });
+    equal(d.wakeAfter(200).face, { tag: 'home', floor: 0, minute: START - START % MINUTE });
     equal(d.state.pinned, false);
-    equal(island().touch({ tag: 'press' }).face.tag, 'clock');
+    equal(island().touch({ tag: 'press' }).face.tag, 'home');
 });
 
 test('time page wakes only at each minute and idle never wakes', () => {
-    const d = island().touch({ tag: 'open', kind: 'clock' });
+    const d = island().touch({ tag: 'open', kind: 'home' });
     const boundary = START - START % MINUTE + MINUTE;
     equal(d.wakeAt, boundary);
     equal([d.wakeAfter(boundary - START).face.minute, d.wakeAt], [boundary, boundary + MINUTE]);
     equal(d.touch({ tag: 'close' }).wakeAt, null);
 });
 
-test('swipes walk five pages in order and stop at both ends', () => {
-    equal(PAGES, ['apps', 'clock', 'media', 'utility', 'settings']);
+test('swipes walk seven pages in order and stop at both ends', () => {
+    equal(PAGES, ['calendar', 'apps', 'home', 'media', 'notifications', 'utility', 'settings']);
     const d = island().touch({ tag: 'press' });
     const walk = (step, count) => Array.from({ length: count }, () => d.touch({ tag: 'swipe', step }).face.tag);
-    equal(walk(-1, 2), ['apps', 'apps']);
-    equal(walk(1, 5), ['clock', 'media', 'utility', 'settings', 'settings']);
+    equal(walk(-1, 3), ['apps', 'calendar', 'calendar']);
+    equal(walk(1, 7), ['apps', 'home', 'media', 'notifications', 'utility', 'settings', 'settings']);
     equal([d.state.pinned, walk(Number.NaN, 1), walk('left', 1)], [true, ['settings'], ['settings']]);
 });
 
@@ -123,7 +135,7 @@ test('swipe needs an open page and keeps hover ownership', () => {
 });
 
 for (const [name, signals, side, page] of [
-    ['idle', [], 'left', 'clock'],
+    ['idle', [], 'left', 'home'],
     ['media', [mediaSignal()], 'right', 'media'],
     ['timer', [pausedSignal(MINUTE)], 'left', 'utility'],
 ]) {
@@ -209,24 +221,278 @@ test('clipboard keeps the newest five unique texts and previews safely', () => {
     equal([...previewClip('y'.repeat(90_000))].length, 120);
 });
 
+const steps = (axis, moves) => moves.map(([dx, dy, at]) => axis.glide(dx, dy, at).step);
+
 test('one flick turns one page however long it glides', () => {
-    const swipe = createSwipe();
-    const steps = Array.from({ length: 60 }, (_, index) => swipe.glide(1.5, 0.2, index * 10));
-    equal(steps.filter(Boolean), [1]);
-    equal([swipe.glide(0, 0, 610, true), swipe.glide(-3, 0, 640)], [0, -1]);
-    equal([swipe.glide(0, 0, 650, true), swipe.glide(-3, 0, 700), swipe.glide(-3, 0, 870)], [0, 0, -1]);
+    const axis = createScrollAxis();
+    const glides = Array.from({ length: 60 }, (_, index) => axis.glide(1.5, 0.2, index * 10));
+    equal(glides.map(({ step }) => step).filter(Boolean), [1]);
+    ok(glides.every(glide => glide.axis === 'x'), 'the lock holds');
+    equal(steps(axis, [[0, 0, 610], [-3, 0, 640], [0, 0, 650], [-3, 0, 700], [-3, 0, 870]]), [0, -1, 0, 0, -1]);
 });
 
-test('vertical glides stay available to the timer', () => {
-    const swipe = createSwipe();
-    equal([swipe.glide(0.3, 2, 0), swipe.glide(0, -1, 10)], [null, null]);
-    equal([swipe.glide(1.2, 0.1, 20), swipe.glide(0.1, 0.4, 30), swipe.glide(1.2, 0, 40)], [0, 0, 1]);
-    equal([swipe.glide(1.2, 0, 1000), swipe.glide(1.2, 0, 2000)], [0, 0], 'a pause drops a partial swipe');
+test('the scroll axis locks after 0.3 units and ties go vertical', () => {
+    const axis = createScrollAxis();
+    equal([axis.glide(0.1, 0.1, 0), axis.glide(0.1, 0.1, 10)],
+        Array(2).fill({ axis: null, step: 0, delta: 0 }));
+    const { axis: locked, delta } = axis.glide(0.2, 0.2, 20);
+    equal([locked, Number(delta.toFixed(3))], ['y', 0.4], 'travel before the lock is delivered');
+    equal(createScrollAxis().glide(1.19, 1, 0).axis, 'y');
+    equal(createScrollAxis().glide(1.21, 1, 0).axis, 'x');
 });
 
-test('discrete horizontal steps respect the cooldown', () => {
-    const swipe = createSwipe();
-    equal([[1, 0], [1, 100], [1, 219], [-1, 220]].map(([step, at]) => swipe.tick(step, at)), [1, 0, 0, -1]);
+test('a vertical glide never turns a page until it finishes', () => {
+    const axis = createScrollAxis();
+    axis.glide(0, 1, 0);
+    const wander = Array.from({ length: 20 }, (_, index) => axis.glide(3, 0.1, 10 + index * 10));
+    ok(wander.every(glide => glide.axis === 'y'), 'sideways drift stays vertical');
+    equal(axis.glide(0, 0, 220).axis, null);
+    equal(axis.glide(3, 0, 230), { axis: 'x', step: 1, delta: 3 });
+});
+
+test('lists receive every delta while floors step once', () => {
+    const axis = createScrollAxis();
+    const glides = Array.from({ length: 10 }, (_, index) => axis.glide(0, 1, index * 10));
+    equal(glides.map(({ delta }) => delta), Array(10).fill(1));
+    equal(glides.filter(({ step }) => step).length, 1);
+});
+
+test('silence drops a partial glide and its lock', () => {
+    const axis = createScrollAxis();
+    equal(steps(axis, [[1.2, 0, 0], [1.2, 0, 1000], [1.2, 0, 2000]]), [0, 0, 0]);
+    equal(axis.glide(0, 1, 3000).axis, 'y');
+});
+
+test('discrete steps respect the cooldown on each axis', () => {
+    const axis = createScrollAxis();
+    equal([['x', 1, 0], ['x', 1, 100], ['y', 1, 110], ['x', 1, 219], ['x', -1, 220]]
+        .map(([along, step, at]) => axis.tick(along, step, at)), [1, 0, 1, 0, -1]);
+});
+
+test('vertical scrolling belongs to lists, then Home floors, then only the timer page', () => {
+    const countdown = { tag: 'countdown', remainingMs: 1, running: true };
+    equal([
+        { tag: 'notifications' }, { tag: 'utility', widget: 'todo' }, { tag: 'home', floor: 0 },
+        { tag: 'utility', widget: 'timer' }, { tag: 'utility', widget: 'clipboard' }, { tag: 'media' },
+        { tag: 'compact-timer', countdown }, { tag: 'split', countdown }, { tag: 'calendar' },
+    ].map(verticalOwner), ['list', 'list', 'floor', 'timer', null, null, null, null, null]);
+});
+
+test('dots jump to a page and keep the pinned state', () => {
+    equal(island().touch({ tag: 'go', page: 'media' }).face.tag, 'idle');
+    const hovering = island().touch({ tag: 'enter' }).wakeAfter(200).touch({ tag: 'go', page: 'settings' });
+    equal([hovering.face.tag, hovering.state.pinned], ['settings', false]);
+    equal(hovering.touch({ tag: 'go', page: 'bogus' }).face.tag, 'settings');
+    const pinned = island().touch({ tag: 'press' }).touch({ tag: 'go', page: 'calendar' });
+    equal([pinned.face.tag, pinned.state.pinned], ['calendar', true]);
+});
+
+test('Home has two floors that clamp and reset on every way out', () => {
+    const d = island().touch({ tag: 'enter' }).wakeAfter(200).touch({ tag: 'floor', floor: 1 });
+    equal([d.face, d.wakeAt, d.state.pinned], [{ tag: 'home', floor: 1 }, null, false]);
+    equal(d.touch({ tag: 'floor', floor: 7 }).state.floor, 1);
+    equal(d.touch({ tag: 'floor', floor: 0.5 }).state.floor, 1);
+    equal(d.touch({ tag: 'press' }).state.floor, 1, 'a click keeps the floor');
+    equal(d.touch({ tag: 'floor', floor: -1 }).face.floor, 0);
+    for (const leave of [
+        { tag: 'swipe', step: 1 }, { tag: 'go', page: 'home' }, { tag: 'close' }, { tag: 'toggle' },
+        { tag: 'environment', fullscreen: true }, { tag: 'press', target: 'calendar' },
+    ])
+        equal(d.touch({ tag: 'environment' }).touch({ tag: 'open', kind: 'home' }).touch({ tag: 'floor', floor: 1 })
+            .touch(leave).state.floor, 0, leave.tag);
+    equal(island().touch({ tag: 'open', kind: 'media' }).touch({ tag: 'floor', floor: 1 }).state.floor, 0);
+});
+
+test('a floor turn guards the top bar for 340 ms', () => {
+    const d = island().touch({ tag: 'open', kind: 'home' });
+    equal(d.state.floorGuardUntil, null);
+    equal(d.touch({ tag: 'floor', floor: 1 }).state.floorGuardUntil, START + 340);
+    equal(d.after(100).touch({ tag: 'press' }).state.floorGuardUntil, START + 340);
+    equal(d.touch({ tag: 'close' }).state.floorGuardUntil, null);
+});
+
+test('a shrinking card grants 800 ms of grace that ends on reentry or outside', () => {
+    const shrunk = () => island().touch({ tag: 'enter' }).wakeAfter(200)
+        .touch({ tag: 'floor', floor: 1 }).touch({ tag: 'floor', floor: 0 }).touch({ tag: 'leave', vacated: true });
+    const waited = shrunk();
+    equal(waited.state.closeAt - waited.at, 800);
+    equal([waited.wakeAfter(799).face.tag, waited.wakeAfter(1).face.tag], ['home', 'idle']);
+    equal(shrunk().after(700).touch({ tag: 'enter' }).state.closeAt, null);
+    const outside = shrunk().after(100).touch({ tag: 'leave' });
+    equal(outside.state.closeAt - outside.at, 380);
+    const late = shrunk().after(700).touch({ tag: 'leave' });
+    equal(late.state.closeAt - late.at, 100, 'moving out never extends the grace');
+});
+
+test('calendar wakes at the next local midnight', () => {
+    const d = island().touch({ tag: 'open', kind: 'calendar' });
+    equal([d.face, d.wakeAt], [{ tag: 'calendar', today: startOfDay(START) }, nextMidnight(START)]);
+    d.wakeAfter(d.wakeAt - d.at);
+    equal(d.face.today, d.at);
+});
+
+test('notifications expose only a minute and wake once per minute', () => {
+    const d = island().touch({ tag: 'open', kind: 'notifications' });
+    const minute = START - START % MINUTE;
+    equal([d.face, d.wakeAt], [{ tag: 'notifications', minute }, minute + MINUTE]);
+});
+
+test('midnight and month arithmetic use the local calendar across DST', () => {
+    for (let month = 0; month < 12; month++) {
+        for (let day = 1; day <= 28; day++) {
+            const noon = new Date(2027, month, day, 12, 34).getTime();
+            const next = new Date(nextMidnight(noon));
+            equal([next.getHours(), next.getMinutes(), startOfDay(next.getTime())], [0, 0, next.getTime()]);
+            ok(Math.abs(next.getTime() - startOfDay(noon) - 86_400_000) <= 3_600_000, 'one day apart');
+        }
+    }
+    equal([shiftMonth({ year: 2026, month: 11 }, 1), shiftMonth({ year: 2026, month: 0 }, -1),
+        shiftMonth({ year: 2026, month: 5 }, -18)],
+    [{ year: 2027, month: 0 }, { year: 2025, month: 11 }, { year: 2024, month: 11 }]);
+    equal([sameMonth({ year: 2026, month: 1 }, { year: 2026, month: 1 }),
+        sameMonth({ year: 2026, month: 1 }, { year: 2025, month: 1 })], [true, false]);
+});
+
+test('every month fits six weeks with a leading day and one today', () => {
+    for (let year = 2020; year < 2040; year++) {
+        for (let month = 0; month < 12; month++) {
+            for (const weekStart of [0, 1, 6]) {
+                const grid = monthGrid({ year, month }, weekStart, new Date(year, month, 15, 18).getTime());
+                const inside = grid.filter(({ outside }) => !outside).map(({ day }) => day);
+                equal([grid.length, grid[0].weekday, grid[0].outside, grid.at(-1).outside], [42, weekStart, true, true]);
+                equal([inside.length, inside[0], inside.at(-1)],
+                    [new Date(year, month + 1, 0).getDate(), 1, inside.length]);
+                equal(grid.filter(({ today }) => today).map(({ day }) => day), [15]);
+            }
+        }
+    }
+    ok(!monthGrid({ year: 2026, month: 0 }, 1, new Date(2026, 5, 1).getTime()).some(({ today }) => today), 'off month');
+});
+
+test('notification bodies become one safe plain line', () => {
+    equal([
+        plainBody('<b>Hi</b> &amp; bye<br/>there\n\nnow', true),
+        plainBody('<a href="https://example.org">Link</a> &lt;3 &#39;ok&#x27; &bogus;', true),
+        plainBody('a <3 b &amp; <i>c</i>', false),
+        plainBody(null, true),
+        plainBody('&#0;&#99999999;', true),
+    ], ['Hi & bye there now', 'Link <3 \'ok\' &bogus;', 'a <3 b &amp; <i>c</i>', '', '&#0;&#99999999;']);
+    equal(plainBody('&amp;lt;b&amp;gt;', true), '&lt;b&gt;', 'entities decode once');
+    equal([...plainBody('x'.repeat(9000), true)].length, 160);
+});
+
+test('the feed is newest first and capped', () => {
+    const items = Array.from({ length: 30 }, (_, id) => ({ id, at: Math.floor(id / 2) }));
+    const feed = newestFirst(items);
+    equal([feed.length, feed.slice(0, 4).map(({ id }) => id)], [MAX_NOTIFICATIONS, [29, 28, 27, 26]]);
+    equal(items[0].id, 0, 'input order survives');
+    equal([0, 59_999, MINUTE, 59 * MINUTE, 60 * MINUTE, 1439 * MINUTE, 1440 * MINUTE, -5]
+        .map(age => relativeTime(START, START + age)),
+    ['now', 'now', '1m ago', '59m ago', '1h ago', '23h ago', '1d ago', 'now']);
+});
+
+test('power profiles and input sources cycle and need a choice', () => {
+    const all = ['performance', 'power-saver', 'balanced'];
+    equal(['power-saver', 'balanced', 'performance', 'custom'].map(active => nextProfile(all, active)),
+        ['balanced', 'performance', 'power-saver', 'power-saver']);
+    equal([nextProfile(['balanced'], 'balanced'), nextProfile([], 'balanced')], [null, null]);
+    const sources = [{ index: 0 }, { index: 2 }, { index: 3 }];
+    equal([0, 2, 3, undefined].map(index => nextSource(sources, index)?.index), [2, 3, 0, 0]);
+    equal(nextSource([{ index: 0 }], 0), null);
+});
+
+test('volume steps by five percent, caps at full and unmutes only upward', () => {
+    equal([stepVolume({ value: 0.42, muted: false }, 1), stepVolume({ value: 0.02, muted: false }, -1),
+        stepVolume({ value: 0.98, muted: false }, 1), stepVolume({ value: 1.3, muted: false }, 1),
+        stepVolume({ value: 0.4, muted: true }, -1), stepVolume({ value: 0.4, muted: true }, 1)],
+    [0.45, 0, 1, null, null, 0.45]);
+    equal([[0, false], [0.5, true], [0.2, false], [0.5, false], [1.4, false]].map(args => volumeIcon(...args)),
+        ['muted', 'muted', 'low', 'medium', 'high'].map(name => `audio-volume-${name}-symbolic`));
+});
+
+test('a card hides only the levels it already shows', () => {
+    const shown = face => ['audio-volume-high-symbolic', 'display-brightness-symbolic',
+        'microphone-sensitivity-high-symbolic'].map(icon => showsLevel(face, icon));
+    equal(shown({ tag: 'home', floor: 1 }), [true, true, false]);
+    equal(shown({ tag: 'media' }), [true, false, false]);
+    equal(shown({ tag: 'home', floor: 0 }), [false, false, false]);
+    equal(shown({ tag: 'idle' }), [false, false, false]);
+});
+
+test('GNOME icon names map to island glyphs and app icons pass through', () => {
+    const map = names => names.map(name => glyphFor(`${name}-symbolic`));
+    equal(map(['battery-level-100-charged', 'battery-level-10-charging', 'battery-level-80-plugged-in', 'ac-adapter']),
+        Array(4).fill('battery-charging'));
+    equal(map(['battery-level-0', 'battery-level-20', 'battery-caution', 'battery-level-30', 'battery-level-60',
+        'battery-level-70', 'battery-good', 'battery-level-90', 'battery-level-100']),
+    ['battery-low', 'battery-low', 'battery-low', 'battery-half', 'battery-half',
+        'battery', 'battery', 'battery-full', 'battery-full']);
+    equal(map(['audio-volume-muted', 'audio-volume-low', 'audio-volume-medium', 'audio-volume-high',
+        'audio-volume-overamplified']),
+    ['volume-muted', 'volume-low', 'volume-medium', 'volume-high', 'volume-high']);
+    equal(map(['microphone-sensitivity-muted', 'microphone-sensitivity-high', 'display-brightness',
+        'keyboard-brightness']), ['mic-muted', 'mic', 'brightness', 'keyboard-brightness']);
+    equal(map(['network-wireless', 'network-wireless-signal-good', 'network-wireless-disabled',
+        'network-wireless-offline']), ['wifi', 'wifi', 'wifi-off', 'wifi-off']);
+    equal(map(['bluetooth-active', 'bluetooth-disabled', 'power-profile-balanced', 'power-profile-performance',
+        'night-light', 'dark-mode', 'notifications-disabled', 'alarm', 'dialog-information']),
+    ['bluetooth', 'bluetooth', 'power-mode', 'power-mode', 'night-light', 'dark-style', 'dnd', 'timer', 'bell']);
+    equal(['org.gnome.Nautilus', 'bluetooth-manager', 'battery-monitor', 'mail-unread-symbolic', ''].map(name => glyphFor(name)),
+        Array(5).fill(null));
+    equal(['chevron-left', 'media-next', 'media-play'].map(name => glyphFor(name, true)),
+        ['chevron-right', 'media-prev', 'media-play']);
+});
+
+test('the session bus cannot reach system actions or spoof owned state', () => {
+    for (const tag of ['powerOff', 'suspend', 'lock', 'screenshot', 'openSettings', 'reboot', 'logout',
+        'environment', 'drag', 'demote', 'hold', undefined])
+        equal(acceptsGesture({ tag }), false, String(tag));
+    for (const tag of ['pins', 'utility', 'todos', 'clips', 'notifications', 'volume', undefined])
+        equal(acceptsSignal({ tag }), false, String(tag));
+    ok(acceptsGesture({ tag: 'floor' }) && acceptsSignal({ tag: 'level' }), 'documented input still works');
+    equal([acceptsGesture(null), acceptsSignal(null)], [false, false]);
+    for (const tag of ['powerOff', 'suspend', 'lock', 'screenshot', 'openSettings']) {
+        const d = island().touch({ tag: 'open', kind: 'home' }).touch({ tag: 'floor', floor: 1 }).touch({ tag });
+        equal([d.commands, d.face], [[], { tag: 'home', floor: 1 }], tag);
+    }
+});
+
+test('live sources connect once, share and release idempotently', () => {
+    const log = [];
+    let emit = null;
+    const live = createLive((scope, notify) => {
+        log.push('connect');
+        emit = notify;
+        scope.defer(() => log.push('disconnect'));
+    });
+    equal([countSubscriptions(), log], [0, []]);
+    const seen = [];
+    const first = live.subscribe(() => seen.push('first'));
+    const second = live.subscribe(() => {
+        seen.push('second');
+        first();
+    });
+    emit();
+    first();
+    emit();
+    equal([seen, countSubscriptions(), log], [['first', 'second', 'second'], 1, ['connect']]);
+    second();
+    second();
+    emit();
+    equal([seen.length, countSubscriptions(), log], [3, 0, ['connect', 'disconnect']]);
+    live.subscribe(() => {})();
+    equal(log, ['connect', 'disconnect', 'connect', 'disconnect']);
+});
+
+test('a live source that fails to connect leaves nothing behind', () => {
+    const cleaned = [];
+    const live = createLive(scope => {
+        scope.defer(() => cleaned.push('partial'));
+        throw new Error('missing service');
+    }, () => {});
+    const release = live.subscribe(() => {});
+    equal([countSubscriptions(), cleaned], [0, ['partial']]);
+    release();
 });
 
 test('hover and grace use exact deadlines and reentry cancels closure', () => {
@@ -381,8 +647,8 @@ for (const page of PAGES) {
 
 test('opening a page over an elapsed item keeps it waiting until the page closes', () => {
     const driver = withElapsed().touch({ tag: 'toggle' });
-    equal([driver.face.tag, driver.state.queue.length], ['clock', 1]);
-    equal(driver.wakeAfter(60_000).face.tag, 'clock');
+    equal([driver.face.tag, driver.state.queue.length], ['home', 1]);
+    equal(driver.wakeAfter(60_000).face.tag, 'home');
     equal(driver.touch({ tag: 'close' }).face.tag, 'elapsed');
 });
 
@@ -467,7 +733,7 @@ test('split opens the entered half', () => {
 });
 
 test('losing media empties its page and releases scrub', () => {
-    const d = island().sense(mediaSignal()).touch({ tag: 'toggle' }).touch({ tag: 'scrub', active: true });
+    const d = island().sense(mediaSignal()).touch({ tag: 'toggle' }).touch({ tag: 'hold', active: true });
     d.sense({ tag: 'media', media: null });
     equal([d.face, d.state.held, d.wakeAt], [{ tag: 'media', media: null, positionUs: 0, lengthUs: 0 }, false, null]);
 });
@@ -497,6 +763,28 @@ test('seek clamps, moves immediately, and needs a seekable track', () => {
     equal(driver.wakeAfter(1000).face.positionUs, 51_000_000);
     equal(driver.touch({ tag: 'seek', positionUs: 1e12 }).commands[0].positionUs, 200_000_000);
     equal(island().sense(mediaSignal({ canSeek: false })).touch({ tag: 'seek', positionUs: 1 }).commands, []);
+});
+
+test('skips move ten seconds and stack before the player answers', () => {
+    for (const [seconds, expected] of [[10, 53_000_000], [-10, 13_000_000]]) {
+        const d = island().sense(mediaSignal({ positionUs: 30_000_000 })).after(3000);
+        d.touch({ tag: 'skip', seconds }).touch({ tag: 'skip', seconds });
+        equal(d.commands, [{ to: 'media', action: 'skip', positionUs: expected, offsetUs: seconds * 1e6 }]);
+    }
+    const early = island().sense(mediaSignal({ positionUs: 4_000_000 })).touch({ tag: 'skip', seconds: -10 });
+    equal(early.commands[0], { to: 'media', action: 'skip', positionUs: 0, offsetUs: -4_000_000 });
+    const live = island().sense(mediaSignal({ lengthUs: 0 })).touch({ tag: 'skip', seconds: 10 });
+    equal(live.commands[0], { to: 'media', action: 'skip', positionUs: null, offsetUs: 10_000_000 });
+    equal(island().sense(mediaSignal({ canSeek: false })).touch({ tag: 'skip', seconds: 10 }).commands, []);
+    equal(island().touch({ tag: 'skip', seconds: 10 }).commands, []);
+});
+
+test('a slider hold keeps a hover card open on Home and Now Playing only', () => {
+    for (const [page, held] of [['home', true], ['media', true], ['settings', false]]) {
+        const d = island().touch({ tag: 'enter' }).wakeAfter(200).touch({ tag: 'go', page });
+        d.touch({ tag: 'hold', active: true }).touch({ tag: 'leave' }).wakeAfter(2000);
+        equal(d.face.tag, held ? page : 'idle');
+    }
 });
 
 test('part keeps only the countdown', () => {
@@ -544,7 +832,10 @@ function randomEvent(random, at) {
         { tag: 'press', target: pick(['housing', 'calendar', 'backdrop', 'close']) },
         { tag: 'open', kind: pick([...PAGES, 'bogus']) },
         { tag: 'swipe', step: pick([-1, 1]) },
-        { tag: 'scrub', active: random() < 0.5 },
+        { tag: 'go', page: pick([...PAGES, 'bogus']) },
+        { tag: 'floor', floor: pick([-1, 0, 1, 2]) },
+        { tag: 'skip', seconds: pick([-10, 10]) },
+        { tag: 'hold', active: random() < 0.5 },
         { tag: 'drag', item: random() < 0.5 ? { id: 'a.desktop', action: 'add' } : null },
         { tag: 'environment', fullscreen: random() < 0.25, menuOpen: random() < 0.25, overview: random() < 0.25 },
         { tag: 'demote' },
@@ -552,7 +843,7 @@ function randomEvent(random, at) {
         { tag: 'close' },
         { tag: 'dismiss' },
         { tag: 'enter' },
-        { tag: 'leave' },
+        { tag: 'leave', vacated: random() < 0.5 },
         { tag: 'media', action: pick(['toggle', 'next', 'previous', 'raise']) },
         { tag: 'seek', positionUs: random() * 3e8 },
         { tag: 'timer', action: pick(['start', 'pause', 'resume', 'add', 'stop']), minutes },
@@ -573,6 +864,7 @@ function checkInvariants(previousState, event, next) {
     ok(state.queue.length <= TIMINGS.maxQueueLength, 'queue is capped');
     ok(state.queue.every(({ kind }) => kind === 'notice' || kind === 'elapsed'), 'only readable items wait');
     ok(state.open === null || PAGES.includes(state.open), 'only carousel pages open');
+    ok(state.floor === 0 || state.floor === 1 && state.open === 'home', 'only Home has a second floor');
     ok(state.visiting === null || state.open === 'utility', 'a visit belongs to the utility page');
     ok(WIDGETS.includes(state.utility), 'utility widget is known');
     ok(!state.pinned || state.open, 'a grab requires a page');
@@ -743,7 +1035,7 @@ test('conductor runs without a desk that failed to attach', () => {
     const rig = conductorRig({ onAttach: () => { throw new Error('desk failed'); } });
     equal(rig.errors, ['desk failed']);
     rig.touch({ tag: 'toggle' });
-    equal(rig.conductor.getFace().tag, 'clock');
+    equal(rig.conductor.getFace().tag, 'home');
 });
 
 test('conductor caps its mailbox', () => {
@@ -794,7 +1086,7 @@ test('Escape suppresses only until genuine exit', () => {
     equal(d.state.guardUntil, d.at + 180);
     d.touch({ tag: 'close' }).touch({ tag: 'enter' }).wakeAfter(500);
     equal([d.face.tag, d.state.suppressed, d.wakeAt], ['idle', true, null]);
-    equal(d.touch({ tag: 'leave' }).touch({ tag: 'enter' }).wakeAfter(200).face.tag, 'clock');
+    equal(d.touch({ tag: 'leave' }).touch({ tag: 'enter' }).wakeAfter(200).face.tag, 'home');
     d.touch({ tag: 'leave' }).touch({ tag: 'close' });
     equal(d.state.suppressed, false);
 });
@@ -816,7 +1108,7 @@ for (const reason of ['overview', 'menuOpen', 'fullscreen']) {
 
 test('fullscreen sleeps to the countdown deadline and announces exactly once', () => {
     const d = island().sense(runningSignal(START + MINUTE)).sense(mediaSignal());
-    d.touch({ tag: 'open', kind: 'media' }).touch({ tag: 'scrub', active: true });
+    d.touch({ tag: 'open', kind: 'media' }).touch({ tag: 'hold', active: true });
     d.touch({ tag: 'environment', fullscreen: true });
     equal([d.state.held, d.wakeAt], [false, START + MINUTE]);
     equal(d.wakeAfter(MINUTE).commands.map(c => c.action), ['complete', 'persist']);
@@ -840,21 +1132,21 @@ test('hovered notice interrupts the peek deadline without opening a card', () =>
 
 test('scrub release outside starts fresh grace', () => {
     const d = island().sense(mediaSignal()).touch({ tag: 'enter' }).wakeAfter(200);
-    d.touch({ tag: 'scrub', active: true }).touch({ tag: 'leave' }).wakeAfter(500);
+    d.touch({ tag: 'hold', active: true }).touch({ tag: 'leave' }).wakeAfter(500);
     equal(d.face.tag, 'media');
-    d.touch({ tag: 'scrub', active: false });
+    d.touch({ tag: 'hold', active: false });
     equal(d.wakeAfter(380).face.tag, 'compact-media');
 });
 
 test('switching page cancels scrub and preserves hover ownership', () => {
     const d = island().sense(mediaSignal()).touch({ tag: 'enter' }).wakeAfter(200);
-    d.touch({ tag: 'scrub', active: true }).touch({ tag: 'swipe', step: -1 });
-    equal([d.face.tag, d.state.held, d.state.pinned], ['clock', false, false]);
+    d.touch({ tag: 'hold', active: true }).touch({ tag: 'swipe', step: -1 });
+    equal([d.face.tag, d.state.held, d.state.pinned], ['home', false, false]);
 });
 
 test('failed grab demotes to hover or closes outside', () => {
     const d = island().touch({ tag: 'enter' }).touch({ tag: 'press' }).touch({ tag: 'demote' });
-    equal([d.face.tag, d.state.pinned], ['clock', false]);
+    equal([d.face.tag, d.state.pinned], ['home', false]);
     d.touch({ tag: 'leave' }).touch({ tag: 'press' }).touch({ tag: 'demote' });
     equal(d.face.tag, 'idle');
 });
@@ -891,6 +1183,8 @@ for (const [kind, spring] of Object.entries(SPRINGS)) {
         ok(peak > 1 && peak < 1.09, 'overshoot bounded');
         if (kind === 'expand')
             ok(peak > 1.08, 'organic overshoot');
+        if (kind === 'turn')
+            ok((peak - 1) * 84 < 1, 'a floor turn overshoots by less than a pixel');
         equal(sampleSpring(0, 1, 0, spring.duration, spring), { value: 1, velocity: 0 });
     });
 }
@@ -905,7 +1199,7 @@ for (const scaleFactor of [1, 1.25, 2]) {
         const metrics = { monitorX: -1920, monitorY: 70, monitorWidth: 1920, scaleFactor };
         for (const [tag, w, h] of [
             ['idle', 128, 28], ['compact-media', 160, 28], ['compact-timer', 144, 28],
-            ['split', 224, 28], ...PAGES.map(page => [page, 360, 184]),
+            ['split', 224, 28], ...PAGES.map(page => [page, 360, 212]),
         ]) {
             const layout = computeLayout({ tag }, metrics);
             equal([layout.width, layout.height, layout.y], [w * scaleFactor, h * scaleFactor, 70 + 2 * scaleFactor]);
@@ -913,6 +1207,17 @@ for (const scaleFactor of [1, 1.25, 2]) {
         }
     });
 }
+
+test('the Action Panel grows downward and drops the brightness row', () => {
+    const metrics = { monitorX: 0, monitorY: 0, monitorWidth: 1920, scaleFactor: 1 };
+    const height = (floor, backlight) => computeLayout({ tag: 'home', floor }, { ...metrics, backlight }).height;
+    equal([height(0, true), height(1, true), height(1, false), height(0, false)], [212, 296, 264, 212]);
+    const [tall, short] = [1, 0].map(floor => computeLayout({ tag: 'home', floor }, metrics));
+    equal([tall.x, tall.y, tall.width, tall.radius], [short.x, short.y, short.width, short.radius]);
+    equal([[960, 212], [960, 298], [779, 100], [780, 2]].map(point => withinRect(tall, ...point)),
+        [true, false, false, true]);
+    equal(withinRect(null, 0, 0), false);
+});
 
 test('narrow panels constrain both edges symmetrically', () => {
     for (const [leftEdge, rightEdge] of [[30, 260], [140, 370]]) {

@@ -1,5 +1,7 @@
 import Gio from 'gi://Gio';
 
+import { acceptsGesture, acceptsSignal } from '../core/remote.js';
+
 const BUS_NAME = 'org.dynamicisland.Control';
 const OBJECT_PATH = '/org/dynamicisland/Control';
 const INTERFACE_XML = `
@@ -36,8 +38,6 @@ const INTERFACE_XML = `
 </node>
 `;
 
-const OWNED_SIGNALS = new Set(['pins', 'utility', 'todos', 'clips']);
-
 function parseObject(payload) {
     try {
         const parsed = JSON.parse(payload);
@@ -61,14 +61,14 @@ export function attachControl({ scope, apps, dispatch, getState, getFace, getLay
         },
         EmitSignal(payload) {
             const signal = parseObject(payload);
-            if (!signal || OWNED_SIGNALS.has(signal.tag))
+            if (!acceptsSignal(signal))
                 return false;
             dispatch({ type: 'sense', at: Date.now(), signal });
             return true;
         },
         SendGesture(payload) {
             const gesture = parseObject(payload);
-            if (!gesture)
+            if (!acceptsGesture(gesture))
                 return false;
             dispatch({ type: 'touch', at: Date.now(), gesture });
             return true;

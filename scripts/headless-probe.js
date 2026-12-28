@@ -2,6 +2,7 @@ import Clutter from 'gi://Clutter';
 import GdkPixbuf from 'gi://GdkPixbuf';
 import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
+import Pango from 'gi://Pango';
 import Shell from 'gi://Shell';
 import St from 'gi://St';
 import Cairo from 'cairo';
@@ -11,13 +12,16 @@ import * as AppDisplay from 'resource:///org/gnome/shell/ui/appDisplay.js';
 import * as DND from 'resource:///org/gnome/shell/ui/dnd.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
+import { createControlSuites } from './control-probe.js';
+import { stubBrightness, stubSink } from './probe-fixtures.js';
+
 const UUID = 'dynamic-island@fedora.local';
 const OUTPUT_DIR = GLib.getenv('ISLAND_OUTPUT_DIR');
 const ASSET_DIR = GLib.getenv('ISLAND_ASSET_DIR');
 const RESULT_PATH = GLib.getenv('ISLAND_RESULT');
 const SETTLE_MS = 700;
 const PILL_CROP = { width: 640, height: 36 };
-const PAGES = ['apps', 'clock', 'media', 'utility', 'settings'];
+const PAGES = ['calendar', 'apps', 'home', 'media', 'notifications', 'utility', 'settings'];
 
 const failures = [];
 const captured = [];
@@ -187,9 +191,13 @@ async function capture(name, size, settled = false) {
         const edge = sample(y + height - 1);
         check(fill.every(value => value === 0), `${name}: housing is ${fill}, expected pure black`);
         check(edge.every(value => Math.abs(value - 36) <= 2), `${name}: hairline is ${edge}`);
-        const dots = findAll(islandRoot(), actor => hasClass(actor, 'di-dot') && actor.mapped);
-        check(dots.length === 5 && dots.findIndex(dot => dot.has_style_pseudo_class('selected')) === PAGES.indexOf(tag()),
+        const pager = mappedByClass('di-dots');
+        const targets = findAll(pager, actor => hasClass(actor, 'di-dot-button'));
+        const dots = findAll(pager, actor => hasClass(actor, 'di-dot'));
+        check(targets.length === PAGES.length && targets.findIndex(target => target.checked) === PAGES.indexOf(tag()),
             `${name}: wrong page dot`);
+        check(targets.every(target => box(target).width === 12 && box(target).height === 20 && target.accessible_name),
+            `${name}: dot targets are not 12 by 20 with a name`);
         check(dots.every(dot => box(dot).width === 4 && box(dot).height === 4), `${name}: dots are not 4px`);
     }
     check(colors.size > 8, `${name}: screenshot looks blank (${colors.size} colors)`);
@@ -221,6 +229,87 @@ async function reset() {
     sense({ tag: 'media', media: null });
     clearMessages();
     await settle();
+    checkAsleep('reset');
+}
+
+function activeWaves() {
+    return findAll(islandRoot(), actor => actor.get_transition('wave')?.is_playing()).length;
+}
+
+async function checkWave(artPath) {
+    const bars = findAll(islandRoot(), actor => hasClass(actor, 'di-bar'));
+    const scales = () => bars.map(bar => bar.scale_y);
+    const resting = () => scales().join() === '0.5,1,0.75';
+    const reach = async wanted => {
+        for (let waited = 0; waited < 3000 && !wanted(bars[0].scale_y); waited += 4)
+            await Scripting.sleep(4);
+    };
+    check(bars.length === 3 && bars.every(bar => box(bar).width === 2), 'the wave is not three 2px bars');
+    check(activeWaves() === 3, `playing: ${activeWaves()} bars are moving`);
+    const samples = [];
+    for (let index = 0; index < 40; index++) {
+        samples.push(scales());
+        await Scripting.sleep(25);
+    }
+    const spans = bars.map((_bar, index) => {
+        const values = samples.map(sample => sample[index]);
+        return Math.max(...values) - Math.min(...values);
+    });
+    check(spans.every(span => span > 0.6), `playing: bars moved by ${spans}`);
+    check(samples.some(sample => Math.abs(sample[0] - sample[1]) > 0.3), 'playing: bars move in step');
+    note(`wave spans ${spans.map(span => span.toFixed(2))} over ${samples.length} samples`);
+
+    const frames = [];
+    for (const [name, wanted] of [
+        ['02-compact-media', scale => scale > 0.95],
+        ['02d-wave-frame', scale => scale < 0.3],
+    ]) {
+        await reach(wanted);
+        await capture(name, PILL_CROP);
+        const [, bytes] = GLib.file_get_contents(GLib.build_filenamev([OUTPUT_DIR, `${name}.png`]));
+        frames.push(GLib.compute_checksum_for_bytes(GLib.ChecksumType.SHA256, new GLib.Bytes(bytes)));
+    }
+    check(frames[0] !== frames[1], 'the two wave frames are identical');
+
+    const settings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
+    settings.set_boolean('enable-animations', false);
+    await settle(300);
+    check(activeWaves() === 0 && resting() && bars[0].mapped, `reduced motion: bars at ${scales()}`);
+    settings.set_boolean('enable-animations', true);
+    await settle(300);
+    check(activeWaves() === 3, 'the wave did not return with animations');
+
+    const halts = {
+        paused: () => sense({ tag: 'media', media: mediaFixture(artPath, { playing: false }) }),
+        expanded: () => touch({ tag: 'open', kind: 'media' }),
+        idle: () => sense({ tag: 'media', media: null }),
+    };
+    for (const [name, halt] of Object.entries(halts)) {
+        const timelines = bars.map(bar => bar.get_transition('wave'));
+        halt();
+        check(timelines.every(timeline => !timeline.is_playing()) && activeWaves() === 0 && resting(),
+            `${name}: ${activeWaves()} bars are still moving at ${scales()}`);
+        await settle();
+        check(activeWaves() === 0 && resting(), `${name}: the wave came back`);
+        touch({ tag: 'close' });
+        sense({ tag: 'media', media: mediaFixture(artPath) });
+        await settle();
+        check(activeWaves() === 3, `after ${name}: ${activeWaves()} bars are moving`);
+    }
+
+    const timelines = bars.map(bar => bar.get_transition('wave'));
+    await toggleExtension(false);
+    check(timelines.every(timeline => !timeline.is_playing()), 'disabling left the wave running');
+    await toggleExtension(true);
+}
+
+function checkAsleep(name) {
+    const face = controller().getFace();
+    const compact = ['compact-media', 'split'].includes(face.base ?? face.tag);
+    const wanted = compact && state().media?.playing ? 3 : 0;
+    check(activeWaves() === wanted, `${name}: ${activeWaves()} wave timelines on ${face.tag}, expected ${wanted}`);
+    const live = controller().subscriptions();
+    check(live === 0, `${name}: ${live} live subscriptions while closed`);
 }
 
 function createInput() {
@@ -372,7 +461,8 @@ async function checkDrag(input, dash, name, expected) {
 }
 
 function slidingCards() {
-    return findAll(islandRoot(), actor => hasClass(actor, 'di-card') && actor.visible && actor.translation_x !== 0);
+    return findAll(islandRoot(), actor => (hasClass(actor, 'di-card') || hasClass(actor, 'di-home')) &&
+        actor.mapped && actor.translation_x !== 0);
 }
 
 async function hoverPage(input, page) {
@@ -465,7 +555,7 @@ async function checkMotion(input) {
         if (tag() === 'media')
             samples.push([stage.width, islandRoot().width, stage.y]);
     });
-    const size = { width: 440, height: 208 };
+    const size = { width: 440, height: 230 };
     const entered = GLib.get_monotonic_time();
     await input.move(940, 0);
     await Scripting.sleep(Math.max(1, 170 - Math.floor((GLib.get_monotonic_time() - entered) / 1000)));
@@ -586,7 +676,10 @@ async function checkPointer(input, artPath) {
     check(state().countdown?.tag === 'running', 'Resume failed');
     const running = state().countdown.endsAt;
     await input.flick(-6);
-    check(tag() === 'media' && !state().pinned, `flick left opened ${tag()}`);
+    check(tag() === 'notifications' && !state().pinned, `flick left opened ${tag()}`);
+    await input.scroll(UP);
+    check(state().countdown.endsAt === running, 'wheel on notifications changed the timer');
+    await input.flick(-6);
     await input.scroll(UP);
     check(tag() === 'media' && state().countdown.endsAt === running, 'wheel on media changed the timer');
     await input.click(960, 0);
@@ -599,7 +692,7 @@ async function checkPointer(input, artPath) {
 }
 
 async function checkForeignModal(input) {
-    await hoverPage(input, 'clock');
+    await hoverPage(input, 'home');
     const foreign = new St.Widget({ reactive: true, width: 200, height: 100, x: 100, y: 600 });
     Main.layoutManager.uiGroup.add_child(foreign);
     const modal = Main.pushModal(foreign);
@@ -615,26 +708,40 @@ async function checkCarousel(input) {
     desktop.set_string('clock-format', '12h');
     await input.move(960, 0);
     await settle(500);
-    await shoot('16-time-home', 'clock', cardCrop());
+    await shoot('16-time-home', 'home', cardCrop());
     const text = name => mappedByClass(name)?.text;
     check(/^\d{1,2}.\d{2}$/u.test(text('di-clock')) && /\S/u.test(text('di-clock-period')),
         `12-hour time is ${text('di-clock')} ${text('di-clock-period')}`);
     check(/^\w+, \w+ \d{1,2}$/u.test(text('di-date')), `date is ${text('di-date')}`);
+    for (const [name, families, tracking] of [
+        ['di-clock', 'SF Pro Display,Inter,Adwaita Sans,sans-serif', -0.02],
+        ['di-date', 'SF Pro Display,SF Pro Text,Inter,Adwaita Sans,sans-serif', 0],
+    ]) {
+        const theme = mappedByClass(name).get_theme_node();
+        const font = theme.get_font();
+        const size = font.get_size() / Pango.SCALE;
+        const drawn = mappedByClass(name).get_pango_context().load_font(font).describe().get_family();
+        check(font.get_family().replace(/, /g, ',') === families, `${name}: font stack is ${font.get_family()}`);
+        check(Math.abs(theme.get_letter_spacing() - tracking * size) < 0.5,
+            `${name}: ${theme.get_letter_spacing()}px tracking at ${size}px`);
+        note(`${name} is drawn with ${drawn} at ${size} with ${theme.get_letter_spacing()}px tracking`);
+    }
     desktop.set_string('clock-format', '24h');
-    await shoot('16b-time-24h', 'clock', cardCrop());
+    await shoot('16b-time-24h', 'home', cardCrop());
     check(/^\d{2}.\d{2}$/u.test(text('di-clock')) && !mappedByClass('di-clock-period'), '24-hour time');
 
     const visited = [];
     const bounds = JSON.stringify(controller().getLayout());
-    for (const dx of [-6, -6, 6, 6, 6, 6, 6]) {
+    for (const dx of [-6, -6, -6, 6, 6, 6, 6, 6, 6, 6]) {
         await input.flick(dx);
         visited.push(tag());
         check(JSON.stringify(controller().getLayout()) === bounds, `${tag()} moved the card`);
     }
-    check(visited.join() === 'apps,apps,clock,media,utility,settings,settings', `flicks visited ${visited}`);
+    check(visited.join() === ['apps', 'calendar', ...PAGES, 'settings'].join(), `flicks visited ${visited}`);
     check(!state().pinned && Main.modalCount === 0, 'swiping took a grab');
     await input.flick(-6, 0, 60);
     check(tag() === 'utility', `one long flick landed on ${tag()}`);
+    await input.scroll(LEFT);
     await input.scroll(LEFT);
     await shoot('08d-nothing-playing', 'media', cardCrop());
 
@@ -647,13 +754,13 @@ async function checkCarousel(input) {
         moving.some(actor => actor.translation_x > 0), `slide moved ${moving.length} pages`);
     await capture('20-swipe-050', cardCrop());
     await settle();
-    check(findAll(islandRoot(), actor => hasClass(actor, 'di-card') && actor.visible).length === 1,
+    check(findAll(islandRoot(), actor => hasClass(actor, 'di-card') && actor.mapped).length === 1,
         'the outgoing page stayed visible');
 
     await input.click(960, 8);
-    check(state().pinned && tag() === 'clock', 'click did not pin Time & Date');
-    await input.key(Clutter.KEY_Right);
-    await input.key(Clutter.KEY_Right);
+    check(state().pinned && tag() === 'home', 'click did not pin Time & Date');
+    for (let count = 0; count < 3; count++)
+        await input.key(Clutter.KEY_Right);
     check(tag() === 'utility' && state().pinned, `arrow keys landed on ${tag()}`);
     await input.key(Clutter.KEY_Tab);
     await input.key(Clutter.KEY_Return);
@@ -857,6 +964,7 @@ async function checkIdle() {
     let allocations = 0;
     const handler = stage.connect('notify::allocation', () => allocations++);
     check(!island.hasWake() && !island.running(), 'idle work already pending');
+    checkAsleep('idle');
     await Scripting.sleep(60000);
     stage.disconnect(handler);
     check(initial === island.getFace() && !island.hasWake() && !island.running(),
@@ -865,22 +973,24 @@ async function checkIdle() {
     note(`60s idle: ${allocations} housing allocations, unchanged face: ${initial === island.getFace()}`);
 }
 
-async function checkControl() {
-    const run = async (...args) => {
-        const command = Gio.Subprocess.new(['bash', GLib.getenv('ISLAND_CLI'), ...args],
-            Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
-        const [, output, error] = await new Promise((resolve, reject) => {
-            command.communicate_utf8_async(null, null, (process, result) => {
-                try {
-                    resolve(process.communicate_utf8_finish(result));
-                } catch (failure) {
-                    reject(failure);
-                }
-            });
+async function runCli(...args) {
+    const command = Gio.Subprocess.new(['bash', GLib.getenv('ISLAND_CLI'), ...args],
+        Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+    const [, output, error] = await new Promise((resolve, reject) => {
+        command.communicate_utf8_async(null, null, (process, result) => {
+            try {
+                resolve(process.communicate_utf8_finish(result));
+            } catch (failure) {
+                reject(failure);
+            }
         });
-        check(command.get_successful() && !output.includes('(false,'), `CLI ${args}: ${output} ${error}`);
-        return output;
-    };
+    });
+    check(command.get_successful() && !output.includes('(false,'), `CLI ${args}: ${output} ${error}`);
+    return output;
+}
+
+async function checkControl() {
+    const run = runCli;
     const id = 'org.gnome.Nautilus.desktop';
     await run('pin', 'add', id);
     check((await run('state')).includes(id), 'CLI pin missing');
@@ -889,7 +999,7 @@ async function checkControl() {
     await run('drag');
     await run('hover', 'enter');
     await settle();
-    check(tag() === 'clock' && !state().pinned, 'CLI hover');
+    check(tag() === 'home' && !state().pinned, 'CLI hover');
     await run('hover', 'leave');
     await run('open', 'utility');
     check(tag() === 'utility' && state().pinned, 'CLI open');
@@ -904,9 +1014,12 @@ async function checkControl() {
 async function captureActivity(input, artPath) {
     sense({ tag: 'media', media: mediaFixture(artPath) });
 
-    await shoot('02-compact-media', 'compact-media');
+    await settle();
+    assertActive('compact media', 'compact-media');
+    await checkWave(artPath);
     sense({ tag: 'media', media: mediaFixture(artPath, { playing: false }) });
     await shoot('02b-paused', 'compact-media');
+    check(activeWaves() === 0, 'paused: the wave is running');
     sense({ tag: 'media', media: mediaFixture(artPath, { artUrl: null }) });
     await shoot('02c-source-icon', 'compact-media');
     check(mappedByClass('di-art-fallback')?.gicon, 'no source icon fallback');
@@ -991,8 +1104,20 @@ async function scenario() {
         await input.move(1280, 0);
         await settle(900);
         check(tag() === 'media' && controller().getLayout().width === 720, 'HiDPI card sizing');
-        await capture('14-hidpi-2560x1600', { width: 1024, height: 440 });
+        await capture('14-hidpi-2560x1600', { width: 1024, height: 460 });
         await input.move(1280, 900);
+        await settle(900);
+        sense({ tag: 'media', media: null });
+        stubBrightness(0.7);
+        await input.move(1280, 0);
+        await settle(600);
+        await input.scroll(DOWN);
+        await settle();
+        check(state().floor === 1 && controller().getLayout().height === 592, 'HiDPI action panel sizing');
+        await capture('14b-hidpi-home-actions', { width: 1024, height: 640 });
+        await input.key(Clutter.KEY_Escape);
+        await input.move(1280, 900);
+        checkAsleep('hidpi');
         return;
     }
     await input.move(...away);
@@ -1021,11 +1146,19 @@ async function scenario() {
         },
         utility: () => checkUtility(input),
         monitors: checkSecondPrimary,
+        ...createControlSuites({
+            input, artPath, away, check, note, controller, state, tag, box, centerOf, settle, shoot, capture, cardCrop,
+            hoverPage, reset, sense, touch, mediaFixture, findAll, hasClass, islandRoot, mappedByClass, mappedByName,
+            checkAsleep, toggleExtension, runCli,
+        }),
     };
+    if (['media', 'pages'].includes(suite))
+        stubSink(0.6);
     await suites[suite]();
     if (controller()) {
         await reset();
         assertActive('final rest', 'idle');
+        checkAsleep('final rest');
     }
 }
 

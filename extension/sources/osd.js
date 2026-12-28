@@ -2,6 +2,8 @@ import Gio from 'gi://Gio';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
+import { showsLevel } from '../core/controls.js';
+
 const ENABLED_KEY = 'enable-osd';
 
 const LABELS = Object.freeze([
@@ -31,7 +33,8 @@ function levelSignal(icon, label, level, maxLevel) {
     };
 }
 
-export function attachOsd({ scope, settings, host, emitSignal, isExpanded = () => false }) {
+export function attachOsd({ scope, settings, host, emitSignal, isExpanded, getFace }) {
+    const covered = icon => Boolean(icon) && showsLevel(getFace(), iconNameOf(icon));
     const accepts = (icon, level) =>
         Boolean(icon) &&
         Number.isFinite(level) &&
@@ -44,6 +47,10 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded = () =
         scope.override(Main.osdWindowManager, 'show', original => function (icon, label, levels) {
             const primaryIndex = Main.layoutManager.primaryIndex;
             const { [primaryIndex]: primary, ...others } = levels;
+            if (primary && covered(icon)) {
+                original.call(this, icon, label, others);
+                return;
+            }
             if (!accepts(icon, primary?.level)) {
                 original.call(this, icon, label, levels);
                 return;
@@ -52,7 +59,8 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded = () =
             emitSignal(levelSignal(icon, label, primary.level, primary.maxLevel));
         }),
         scope.override(Main.osdWindowManager, 'showAll', original => function (icon, label, level, maxLevel) {
-            if (!accepts(icon, level)) {
+            const hidden = covered(icon);
+            if (!hidden && !accepts(icon, level)) {
                 original.call(this, icon, label, level, maxLevel);
                 return;
             }
@@ -61,7 +69,8 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded = () =
                 .map((_monitor, index) => [index, { level, maxLevel }])
                 .filter(([index]) => index !== primaryIndex));
             this.show(icon, label, others);
-            emitSignal(levelSignal(icon, label, level, maxLevel));
+            if (!hidden)
+                emitSignal(levelSignal(icon, label, level, maxLevel));
         }),
     ];
 

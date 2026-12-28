@@ -4,14 +4,19 @@ import St from 'gi://St';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
-import { computeLayout } from '../core/geometry.js';
-import { PAGES, TIMINGS } from '../core/tokens.js';
-import { createMediaCard, createSettingsCard, createTimeCard, createTimerCard } from './cards.js';
+import { computeLayout, withinRect } from '../core/geometry.js';
+import { verticalOwner } from '../core/scrollAxis.js';
+import { FACES, PAGES, TIMINGS } from '../core/tokens.js';
+import { createMediaCard, createSettingsCard, createTimerCard } from './cards.js';
 import { attachDropTarget } from './dropTarget.js';
+import { createHome } from './home.js';
 import { createHost } from './host.js';
 import { createClipboardCard, createTodoCard } from './lists.js';
+import { createMonthCard } from './month.js';
 import { createMotion } from './motion.js';
-import { createCompact, createDots, createFeedback } from './pill.js';
+import { createNotificationsCard } from './notifications.js';
+import { createPager } from './pager.js';
+import { createCompact, createFeedback } from './pill.js';
 import { Scope } from './scope.js';
 import { createScroll } from './scroll.js';
 import { createDrop, createShelf } from './shelf.js';
@@ -19,7 +24,10 @@ import { createDrop, createShelf } from './shelf.js';
 const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2_MASK |
     Clutter.ModifierType.BUTTON3_MASK | Clutter.ModifierType.BUTTON4_MASK | Clutter.ModifierType.BUTTON5_MASK;
 
-export function createSurface({ scope, apps, utility, clipboard, now, emitGesture, preferences }) {
+const LIST_KEY_STEP = 4;
+const FLOOR_HEIGHT = FACES.home[1];
+
+export function createSurface({ scope, apps, utility, clipboard, controls, notifications, now, emitGesture, preferences }) {
     const own = new Scope();
     scope.defer(() => own.dispose());
     let mounted = true;
@@ -27,6 +35,9 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
     let scale = 1;
     let view = null;
     let shownPage = -1;
+    let anchored = false;
+    let vacated = null;
+    let stalker = null;
     let face = null;
     let state = null;
     let pressed = false;
@@ -39,24 +50,52 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
     const host = createHost({
         scope: own,
         focus: () => emit({ tag: 'press' }),
-        refresh: () => {
-            if (mounted && face)
-                apply(false);
-        },
+        refresh: () => refresh(false),
         environment: () => syncEnvironment(),
     });
+    const refresh = animate => {
+        if (mounted && face)
+            apply(animate);
+    };
     const root = host.getRoot();
-    own.connect(root, 'destroy', () => {
+    const retire = () => {
         mounted = false;
-    });
+        view?.cancel?.();
+        view?.sleep?.();
+    };
+    own.connect(root, 'destroy', retire);
     const housing = host.getStageContainer();
     const background = new St.Widget({ style_class: 'di-background' });
     housing.add_child(background);
-    const dots = createDots(PAGES);
+    const dots = createPager(PAGES, emit);
     housing.add_child(dots.actor);
     const inside = () => {
         const [x, y] = global.get_pointer();
-        return x >= root.x && x < root.x + root.width && y >= root.y && y < root.y + root.height;
+        return withinRect(root, x, y);
+    };
+    const settleVacated = () => {
+        vacated = null;
+        stalker?.();
+        stalker = null;
+    };
+    const linger = () => {
+        stalker ??= own.connect(global.backend.get_cursor_tracker(), 'position-invalidated', () => {
+            const [x, y] = global.get_pointer();
+            if (withinRect(vacated, x, y))
+                return;
+            settleVacated();
+            if (!inside())
+                emit({ tag: 'leave' });
+        });
+    };
+    const depart = () => {
+        const [x, y] = global.get_pointer();
+        const resting = withinRect(vacated, x, y);
+        emit({ tag: 'leave', vacated: resting });
+        if (resting && !state.pinned)
+            linger();
+        else
+            settleVacated();
     };
     const side = () => global.get_pointer()[0] < root.x + root.width / 2 ? 'left' : 'right';
     function syncEnvironment() {
@@ -78,16 +117,20 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
         if (background.style !== style)
             background.style = style;
         const x = Math.round((width - layout.width) / 2);
-        const y = Math.round((height - layout.height) / 2);
+        const y = anchored ? 0 : Math.round((height - layout.height) / 2);
+        const cardHeight = anchored ? height : layout.height;
         view?.actor.set_position(x, y);
-        dots.actor.set_position(x, y + layout.height - dots.actor.height);
+        view?.slide?.(frame.floor, cardHeight);
+        dots.actor.set_position(x, y + cardHeight - dots.actor.height);
     }, own);
 
     const views = new Map();
     const factories = {
+        calendar: () => createMonthCard(),
         apps: () => createShelf(apps, emit, preferences),
-        clock: () => createTimeCard(own),
-        media: () => createMediaCard(emit),
+        home: () => createHome(controls, emit, { resized: () => refresh(true), finishMotion: motion.settle }),
+        media: () => createMediaCard(emit, controls.sliders.volume),
+        notifications: () => createNotificationsCard(notifications, emit, now),
         timer: () => createTimerCard(emit),
         todo: () => createTodoCard(emit, utility),
         clipboard: () => createClipboardCard(clipboard),
@@ -129,7 +172,7 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
         if (key && !views.has(key)) {
             const created = factories[key]();
             views.set(key, created);
-            housing.add_child(created.actor);
+            housing.insert_child_below(created.actor, dots.actor);
         }
         const next = views.get(key);
         if (next !== view) {
@@ -137,7 +180,11 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
             const animate = St.Settings.get().enable_animations && root.mapped;
             const direction = animate && page >= 0 && shownPage >= 0 ? Math.sign(page - shownPage) : 0;
             previous?.cancel?.();
+            previous?.sleep?.();
             view = next;
+            view?.wake?.();
+            if (key === 'home')
+                motion.land(face.floor);
             for (const { actor } of views.values()) {
                 if (actor.visible && actor !== view?.actor)
                     conceal(actor, actor === previous?.actor ? direction : 0);
@@ -152,6 +199,7 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
         shownPage = page;
         if (view) {
             view.actor.set_size(layout.width, layout.height);
+            view.arrange?.(layout.width, FLOOR_HEIGHT * scale);
             view.update(face);
         }
         dots.actor.width = layout.width;
@@ -195,19 +243,32 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
         }
     };
     function apply(animate) {
-        const metrics = host.getMetrics();
+        const metrics = { ...host.getMetrics(), backlight: controls.sliders.brightness.read().available };
+        const before = { x: root.x, y: root.y, width: root.width, height: root.height };
+        const wasInside = layout !== null && inside();
         scale = metrics.scaleFactor;
         layout = computeLayout(face, metrics);
         root.set_position(layout.x, metrics.monitorY);
         root.set_size(layout.width, layout.height + 2 * scale);
         const page = PAGES.indexOf(face.tag);
         const expanded = page >= 0;
+        const turning = expanded && shownPage >= 0;
+        if (!turning || root.height > before.height)
+            settleVacated();
+        else if (wasInside && !inside())
+            vacated = before;
+        anchored = turning && (anchored || root.height !== before.height);
         const compact = ['idle', 'compact-media', 'compact-timer', 'split', 'peek'].includes(face.tag);
         const empty = face.tag === 'idle' || face.base === 'idle';
         const key = expanded ? face.tag === 'utility' ? face.widget : face.tag :
             compact ? 'compact' : face.tag === 'drop' ? 'drop' : 'feedback';
         show(empty ? null : key, page);
-        motion.move(layout, pressed && !expanded, animate && !state.fullscreen && root.mapped);
+        motion.move(layout, {
+            pressed: pressed && !expanded,
+            turning,
+            floor: face.floor,
+            animate: animate && !state.fullscreen && root.mapped,
+        });
         syncGrab(expanded);
         host.setCardExpanded(expanded);
         keepFocus();
@@ -217,21 +278,23 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
         if (!grab || global.stage.get_grab_actor() !== root)
             return;
         const focus = global.stage.get_key_focus();
-        if (focus !== root && !(focus?.mapped && view?.actor.contains(focus)))
+        if (focus !== root && !(focus?.mapped && housing.contains(focus)))
             root.grab_key_focus();
     };
     own.connect(global.stage, 'notify::key-focus', keepFocus);
     own.connect(global.stage, 'notify::is-grabbed', () => {
         if (!global.stage.is_grabbed && state?.hovered && !inside())
-            emit({ tag: 'leave' });
+            depart();
     });
     own.connect(root, 'notify::hover', () => {
         if (!layout)
             return;
-        if (root.hover)
+        if (root.hover) {
+            settleVacated();
             emit({ tag: 'enter', side: side(), buttons: Boolean(global.get_pointer()[2] & BUTTONS) });
-        else if (!inside())
-            emit({ tag: 'leave' });
+        } else if (!inside()) {
+            depart();
+        }
     });
     own.connect(root, 'captured-event', (_actor, event) => {
         const type = event.type();
@@ -249,7 +312,7 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
         }
         if (type === Clutter.EventType.BUTTON_RELEASE && event.get_button() === Clutter.BUTTON_PRIMARY && pressed) {
             pressed = false;
-            motion.move(layout, false, true);
+            motion.move(layout);
             return Clutter.EVENT_STOP;
         }
         if (![Clutter.EventType.BUTTON_PRESS, Clutter.EventType.TOUCH_BEGIN].includes(type))
@@ -259,6 +322,8 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
             dismiss();
             return Clutter.EVENT_STOP;
         }
+        if (state.floorGuardUntil > now() && view?.guards?.(target))
+            return Clutter.EVENT_STOP;
         const primary = type === Clutter.EventType.TOUCH_BEGIN || event.get_button() === Clutter.BUTTON_PRIMARY;
         if (primary && state.guardUntil > now()) {
             emit({ tag: 'press' });
@@ -287,33 +352,49 @@ export function createSurface({ scope, apps, utility, clipboard, now, emitGestur
         }
         return Clutter.EVENT_STOP;
     });
+    const turn = step => emit({ tag: 'swipe', step });
+    const lift = step => emit({ tag: 'floor', floor: face.floor + step });
+    const slideList = delta => view?.scrollBy?.(delta);
     own.connect(root, 'key-press-event', (_actor, event) => {
-        const step = { [Clutter.KEY_Left]: -1, [Clutter.KEY_Right]: 1 }[event.get_key_symbol()];
-        if (!step || !grab || global.stage.get_key_focus() instanceof Clutter.Text)
+        if (!grab || global.stage.get_key_focus() instanceof Clutter.Text)
             return Clutter.EVENT_PROPAGATE;
-        emit({ tag: 'swipe', step });
+        const key = event.get_key_symbol();
+        const step = { [Clutter.KEY_Left]: -1, [Clutter.KEY_Right]: 1 }[key];
+        const climb = { [Clutter.KEY_Up]: -1, [Clutter.KEY_Down]: 1 }[key];
+        const owner = verticalOwner(face);
+        if (step)
+            turn(step);
+        else if (climb && owner === 'floor')
+            lift(climb);
+        else if (climb && owner === 'list')
+            slideList(climb * LIST_KEY_STEP);
+        else
+            return Clutter.EVENT_PROPAGATE;
         return Clutter.EVENT_STOP;
     });
     const scroll = createScroll({
-        turn: step => emit({ tag: 'swipe', step }),
-        wind: minutes => {
-            if (face.countdown || face.widget === 'timer' && face.tag === 'utility')
-                emit({ tag: 'wind', minutes });
-        },
+        turn,
+        owner: () => verticalOwner(face),
+        list: slideList,
+        floor: lift,
+        wind: minutes => emit({ tag: 'wind', minutes }),
     });
     own.connect(root, 'scroll-event', (_actor, event) => scroll(event));
     attachDropTarget({ root, background, apps, emit, scope: own, inside });
-    own.defer(() => {
-        mounted = false;
-        view?.cancel?.();
-    });
+    own.defer(retire);
     return {
         render(nextFace, nextState) {
             if (!mounted)
                 return;
             face = nextFace;
             state = nextState;
-            apply(true);
+            try {
+                apply(true);
+            } catch (error) {
+                view?.sleep?.();
+                view = null;
+                throw error;
+            }
         },
         syncEnvironment,
         running: motion.running,

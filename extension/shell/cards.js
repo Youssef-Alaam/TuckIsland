@@ -1,11 +1,9 @@
 import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
-import Gio from 'gi://Gio';
 import St from 'gi://St';
 
-import { formatDateWithCFormatString, formatTime } from 'resource:///org/gnome/shell/misc/dateUtils.js';
-
 import { clampText, formatClockDuration, formatSignedRemaining } from '../core/format.js';
+import { SKIP_SECONDS } from '../core/tokens.js';
 import {
     addPressFeedback,
     createArt,
@@ -14,8 +12,10 @@ import {
     createLabel,
     createRow,
     createTextButton,
+    setIcon,
     setText,
 } from './pill.js';
+import { createSlider, createVolumeRow } from './slider.js';
 
 const US_PER_SECOND = 1000000;
 const MS_PER_SECOND = 1000;
@@ -26,141 +26,48 @@ const ADD_MINUTES = 5;
 const MAX_TEXT = 160;
 const SEGMENTS = [['timer', 'Timer'], ['todo', 'To-Do'], ['clipboard', 'Clipboard']];
 
-function createScrub(emitGesture) {
-    const fill = new St.Widget({ style_class: 'di-scrub-fill' });
-    const track = new St.Widget({
-        style_class: 'di-scrub-track',
-        x_expand: true,
-        y_align: Clutter.ActorAlign.CENTER,
-    });
-    fill.add_constraint(new Clutter.BindConstraint({
-        source: track,
-        coordinate: Clutter.BindCoordinate.SIZE,
-    }));
-    track.add_child(fill);
-
-    const area = new St.Widget({
-        style_class: 'di-scrub',
-        layout_manager: new Clutter.BinLayout(),
-        reactive: true,
-        can_focus: true,
-        track_hover: true,
-        x_expand: true,
-        accessible_name: 'Seek',
-    });
-    area.add_child(track);
-
+function createScrub(emit) {
     const elapsed = createLabel('di-time');
     const remaining = createLabel('di-time di-time-end');
-    const row = createRow('di-scrub-row');
-    row.add_child(elapsed);
-    row.add_child(area);
-    row.add_child(remaining);
-
     let lengthUs = 0;
-    let positionUs = 0;
-    let grab = null;
-    let dragUs = 0;
 
-    const show = shownUs => {
-        fill.scale_x = lengthUs > 0 ? Math.min(1, Math.max(0, shownUs / lengthUs)) : 0;
-        const shownSeconds = Math.floor(shownUs / US_PER_SECOND);
+    const show = positionUs => {
+        const shownSeconds = Math.floor(positionUs / US_PER_SECOND);
         const totalSeconds = Math.floor(lengthUs / US_PER_SECOND);
         setText(elapsed, formatClockDuration(shownSeconds * MS_PER_SECOND));
         setText(remaining, formatSignedRemaining((totalSeconds - shownSeconds) * MS_PER_SECOND));
     };
-
-    const positionAt = event => {
-        const [stageX] = event.get_coords();
-        const [left] = area.get_transformed_position();
-        const [width] = area.get_transformed_size();
-        const fraction = width > 0 ? Math.min(1, Math.max(0, (stageX - left) / width)) : 0;
-        return Math.round(fraction * lengthUs);
-    };
-
-    const endDrag = () => {
-        if (!grab)
-            return;
-        grab.dismiss();
-        grab = null;
-        emitGesture({ tag: 'scrub', active: false });
-    };
-
-    const begin = event => {
-        endDrag();
-        grab = global.stage.grab(area);
-        emitGesture({ tag: 'scrub', active: true });
-        dragUs = positionAt(event);
-        show(dragUs);
-        return Clutter.EVENT_STOP;
-    };
-
-    const move = event => {
-        if (!grab)
-            return Clutter.EVENT_PROPAGATE;
-        dragUs = positionAt(event);
-        show(dragUs);
-        return Clutter.EVENT_STOP;
-    };
-
-    const finish = () => {
-        if (!grab)
-            return Clutter.EVENT_PROPAGATE;
-        endDrag();
-        positionUs = dragUs;
-        emitGesture({ tag: 'seek', positionUs: dragUs });
-        return Clutter.EVENT_STOP;
-    };
-
-    area.connect('button-press-event', (_actor, event) =>
-        event.get_button() === Clutter.BUTTON_PRIMARY ? begin(event) : Clutter.EVENT_PROPAGATE);
-    area.connect('motion-event', (_actor, event) => move(event));
-    area.connect('button-release-event', () => finish());
-    area.connect('touch-event', (_actor, event) => {
-        const type = event.type();
-        if (type === Clutter.EventType.TOUCH_BEGIN)
-            return begin(event);
-        if (type === Clutter.EventType.TOUCH_UPDATE)
-            return move(event);
-        if (type === Clutter.EventType.TOUCH_END)
-            return finish();
-        endDrag();
-        return Clutter.EVENT_PROPAGATE;
+    const slider = createSlider({
+        name: 'Seek',
+        keyStep: () => lengthUs > 0 ? KEY_SEEK_US / lengthUs : 0,
+        emit,
+        preview: fraction => show(fraction * lengthUs),
+        commit: fraction => emit({ tag: 'seek', positionUs: Math.round(fraction * lengthUs) }),
     });
-    area.connect('key-press-event', (_actor, event) => {
-        const symbol = event.get_key_symbol();
-        if (symbol !== Clutter.KEY_Left && symbol !== Clutter.KEY_Right)
-            return Clutter.EVENT_PROPAGATE;
-        const step = symbol === Clutter.KEY_Right ? KEY_SEEK_US : -KEY_SEEK_US;
-        emitGesture({ tag: 'seek', positionUs: Math.min(lengthUs, Math.max(0, positionUs + step)) });
-        return Clutter.EVENT_STOP;
-    });
-    area.connect('destroy', endDrag);
-    area.connect('notify::mapped', () => {
-        if (!area.mapped)
-            endDrag();
-    });
+    const actor = createRow('di-scrub-row');
+    for (const child of [elapsed, slider.actor, remaining])
+        actor.add_child(child);
 
-    const update = (nextPositionUs, nextLengthUs) => {
-        positionUs = nextPositionUs;
+    const update = (positionUs, nextLengthUs) => {
         lengthUs = nextLengthUs;
-        if (!grab)
+        slider.update(lengthUs > 0 ? positionUs / lengthUs : 0);
+        if (!slider.dragging())
             show(positionUs);
     };
-
-    return { actor: row, update, cancel: endDrag };
+    return { actor, update, cancel: slider.cancel };
 }
 
-export function createMediaCard(emitGesture) {
-    const actor = createColumn('di-card');
+export function createMediaCard(emitGesture, volume) {
+    const actor = createColumn('di-card di-media');
     const empty = createLabel('di-secondary', {
         text: 'Nothing playing',
         x_align: Clutter.ActorAlign.CENTER,
         y_expand: true,
     });
-    const view = createColumn('di-stack', { y_expand: true });
-    actor.add_child(empty);
-    actor.add_child(view);
+    const view = createColumn('di-media', { y_expand: true, y_align: Clutter.ActorAlign.CENTER });
+    const mixer = createVolumeRow(volume, emitGesture, true);
+    for (const child of [empty, view, mixer.actor])
+        actor.add_child(child);
 
     const art = createArt('di-art-card');
     const title = createLabel('di-card-title');
@@ -178,22 +85,22 @@ export function createMediaCard(emitGesture) {
     const scrub = createScrub(emitGesture);
 
     const media = action => () => emitGesture({ tag: 'media', action });
-    const previous = createIconButton('media-skip-backward-symbolic', 'Previous', media('previous'));
-    const play = createIconButton('media-playback-start-symbolic', 'Play', media('toggle'),
+    const previous = createIconButton('media-prev', 'Previous', media('previous'));
+    const play = createIconButton('media-play', 'Play', media('toggle'),
         'di-icon-button di-icon-button-primary');
-    const next = createIconButton('media-skip-forward-symbolic', 'Next', media('next'));
+    const next = createIconButton('media-next', 'Next', media('next'));
+    const skip = (label, seconds, name) => createTextButton(label, 'di-icon-button di-text-button',
+        () => emitGesture({ tag: 'skip', seconds }), name);
+    const rewind = skip(`\u2212${SKIP_SECONDS}`, -SKIP_SECONDS, `Back ${SKIP_SECONDS} seconds`);
+    const forward = skip(`+${SKIP_SECONDS}`, SKIP_SECONDS, `Forward ${SKIP_SECONDS} seconds`);
     const transport = createRow('di-transport', {
         x_align: Clutter.ActorAlign.CENTER,
         x_expand: true,
     });
-    transport.add_child(previous.button);
-    transport.add_child(play.button);
-    transport.add_child(next.button);
-
-    view.add_child(content);
-    view.add_child(scrub.actor);
-    view.add_child(new St.Widget({ y_expand: true }));
-    view.add_child(transport);
+    for (const button of [previous.button, rewind, play.button, forward, next.button])
+        transport.add_child(button);
+    for (const child of [content, scrub.actor, transport])
+        view.add_child(child);
 
     const update = face => {
         const item = face.media ?? {};
@@ -212,15 +119,14 @@ export function createMediaCard(emitGesture) {
         else
             scrub.cancel();
 
-        play.icon.icon_name = item.playing
-            ? 'media-playback-pause-symbolic'
-            : 'media-playback-start-symbolic';
+        setIcon(play.icon, item.playing ? 'media-pause' : 'media-play');
         play.button.accessible_name = item.playing ? 'Pause' : 'Play';
         previous.button.visible = Boolean(item.canPrev);
         next.button.visible = Boolean(item.canNext);
+        rewind.visible = forward.visible = Boolean(item.canSeek);
     };
 
-    return { actor, update, cancel: scrub.cancel };
+    return { actor, update, cancel: scrub.cancel, wake: mixer.wake, sleep: mixer.sleep };
 }
 
 export function createTimerCard(emitGesture) {
@@ -266,39 +172,6 @@ export function createTimerCard(emitGesture) {
     };
 
     return { actor: view, update };
-}
-
-export function createTimeCard(scope) {
-    const settings = new Gio.Settings({ schema_id: 'org.gnome.desktop.interface' });
-    const actor = createColumn('di-card');
-    const center = createColumn('di-stack', { y_expand: true, y_align: Clutter.ActorAlign.CENTER });
-    const line = createRow('di-clock-row', { x_align: Clutter.ActorAlign.CENTER });
-    const time = createLabel('di-clock');
-    const period = createLabel('di-clock-period', { y_align: Clutter.ActorAlign.END });
-    const date = createLabel('di-date', { x_align: Clutter.ActorAlign.CENTER });
-    line.add_child(time);
-    line.add_child(period);
-    center.add_child(line);
-    center.add_child(date);
-    actor.add_child(center);
-
-    let shown = null;
-    const draw = () => {
-        const twelveHour = settings.get_string('clock-format') === '12h';
-        setText(time, formatTime(shown, { timeOnly: true, ampm: false }).trim());
-        setText(period, twelveHour ? formatDateWithCFormatString(shown, '%p') : '');
-        period.visible = period.text.length > 0;
-        setText(date, formatDateWithCFormatString(shown, '%A, %B %-d'));
-    };
-    scope.connect(settings, 'changed::clock-format', () => {
-        if (shown)
-            draw();
-    });
-    const update = ({ minute }) => {
-        shown = new Date(minute);
-        draw();
-    };
-    return { actor, update };
 }
 
 export function createSettingsCard(emitGesture, utility, preferences) {

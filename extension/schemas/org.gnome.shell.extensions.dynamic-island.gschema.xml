@@ -46,5 +46,9 @@
       <default>true</default>
       <summary>Show Bluetooth device connect and disconnect transitions in the island</summary>
     </key>
+    <key name="minimal-top-bar" type="b">
+      <default>true</default>
+      <summary>Make the top bar transparent and show only the workspace switcher and the island</summary>
+    </key>
   </schema>
 </schemalist>

@@ -3,6 +3,16 @@
     font-size: 14px;
 }
 
+.di-housing {
+    font-family: SF Pro Display, SF Pro Text, Inter, Adwaita Sans, sans-serif;
+}
+
+#panel.di-panel-transparent {
+    background-color: transparent;
+    border-color: transparent;
+    box-shadow: none;
+}
+
 .di-background {
     background-color: #000000;
     border: 1px solid rgba(255,255,255,0.14);
@@ -21,7 +31,11 @@
     spacing: 12px;
 }
 
-.di-icon, .di-art-compact .di-art-fallback {
+.di-icon {
+    icon-size: 18px;
+}
+
+.di-art-compact .di-art-fallback {
     icon-size: 16px;
 }
 
@@ -52,8 +66,9 @@
 }
 
 .di-bar {
-    width: 3px;
-    border-radius: 2px;
+    width: 2px;
+    height: 16px;
+    border-radius: 1px;
     background-color: #F5F5F7;
 }
 
@@ -62,12 +77,22 @@
     spacing: 4px;
 }
 
-.di-pager {
-    height: 12px;
+.di-media {
+    spacing: 8px;
 }
 
-.di-dots {
-    spacing: 8px;
+.di-pager, .di-dots {
+    height: 20px;
+}
+
+.di-dot-button {
+    width: 12px;
+    height: 20px;
+}
+
+.di-rail .di-dot-button {
+    width: 16px;
+    height: 12px;
 }
 
 .di-dot {
@@ -77,8 +102,12 @@
     background-color: #3A3D42;
 }
 
-.di-dot:selected {
+.di-dot-button:hover .di-dot, .di-dot-button:checked .di-dot {
     background-color: #98989D;
+}
+
+.di-dot-button:focus .di-dot {
+    background-color: #51A2DA;
 }
 
 .di-stack, .di-card-names, .di-text {
@@ -99,8 +128,13 @@
     font-weight: 500;
 }
 
-.di-figure, .di-time, .di-hero, .di-clock {
+.di-figure, .di-time, .di-hero, .di-clock, .di-date, .di-month, .di-day, .di-text-button {
     font-feature-settings: "tnum";
+}
+
+.di-hero, .di-clock {
+    font-family: SF Pro Display, Inter, Adwaita Sans, sans-serif;
+    letter-spacing: -0.02em;
 }
 
 .di-hero {
@@ -109,7 +143,7 @@
 }
 
 .di-clock {
-    font-size: 44px;
+    font-size: 56px;
     font-weight: 500;
 }
 
@@ -121,7 +155,7 @@
     color: #98989D;
     font-size: 15px;
     font-weight: 500;
-    padding-bottom: 8px;
+    padding-bottom: 12px;
 }
 
 .di-date {
@@ -322,4 +356,179 @@
 .di-button.di-remove:focus, .di-button.di-remove:hover {
     background-color: #1D1F23;
     color: #E0645C;
+}
+
+.di-text-button {
+    font-size: 13px;
+    font-weight: 500;
+}
+
+.di-level {
+    height: 28px;
+    spacing: 8px;
+}
+
+.di-level-button, .di-level-icon {
+    width: 28px;
+    height: 28px;
+}
+
+.di-small-button {
+    width: 24px;
+    height: 24px;
+}
+
+.di-header {
+    height: 24px;
+    spacing: 4px;
+}
+
+.di-month {
+    width: 144px;
+    text-align: center;
+    font-size: 14px;
+    font-weight: 600;
+}
+
+.di-weekday, .di-outside {
+    color: #98989D;
+}
+
+.di-week {
+    width: 322px;
+}
+
+.di-weekday {
+    height: 17px;
+    font-size: 12px;
+}
+
+.di-weeks {
+    spacing: 0;
+}
+
+.di-day {
+    width: 28px;
+    height: 20px;
+    border-radius: 10px;
+    font-size: 13px;
+    text-align: center;
+}
+
+.di-outside {
+    color: #3A3D42;
+}
+
+.di-today {
+    background-color: #51A2DA;
+    color: #0B0C0D;
+    font-weight: 600;
+}
+
+.di-notes, .di-grid {
+    spacing: 8px;
+}
+
+.di-notes .di-header {
+    spacing: 8px;
+}
+
+.di-notes-list {
+    height: 144px;
+}
+
+.di-note {
+    height: 68px;
+    padding: 0 8px 0 12px;
+    border-radius: 12px;
+    background-color: #141517;
+}
+
+.di-note-content {
+    spacing: 12px;
+}
+
+.di-note-icon {
+    icon-size: 24px;
+}
+
+.di-note-text {
+    spacing: 0;
+}
+
+.di-note-heading {
+    spacing: 8px;
+}
+
+.di-note-app {
+    color: #98989D;
+    font-size: 12px;
+}
+
+.di-note-title {
+    font-size: 13px;
+    font-weight: 600;
+}
+
+.di-panel {
+    spacing: 8px;
+}
+
+.di-panel-bar {
+    height: 32px;
+}
+
+.di-bar-group {
+    spacing: 4px;
+}
+
+.di-battery {
+    spacing: 4px;
+}
+
+.di-battery .di-figure {
+    font-size: 13px;
+}
+
+.di-tile {
+    width: 96px;
+    height: 72px;
+    padding: 0 4px;
+    border-radius: 12px;
+    background-color: #141517;
+}
+
+.di-tile-content {
+    spacing: 4px;
+}
+
+.di-tile-title {
+    font-size: 12px;
+    font-weight: 600;
+}
+
+.di-tile-detail {
+    color: #98989D;
+    font-size: 11px;
+}
+
+.di-note:hover, .di-tile:hover {
+    background-color: #1D1F23;
+}
+
+.di-note:active, .di-note:focus, .di-tile:active, .di-tile:focus {
+    background-color: #26292E;
+}
+
+.di-tile:checked {
+    background-color: #51A2DA;
+    color: #0B0C0D;
+}
+
+.di-tile:checked .di-tile-detail {
+    color: #0B0C0D;
+}
+
+.di-tile:checked:hover, .di-tile:checked:focus {
+    background-color: #71B6E4;
 }

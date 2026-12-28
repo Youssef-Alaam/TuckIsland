@@ -28,6 +28,7 @@ const ACTIVITIES = Object.freeze([
     ['enable-osd', 'Volume and brightness HUD'],
     ['enable-power', 'Power status'],
     ['enable-bluetooth', 'Bluetooth devices'],
+    ['minimal-top-bar', 'Minimal top bar', 'Show only the workspace switcher and the island'],
 ]);
 
 function appRow(info, id) {
@@ -136,8 +137,8 @@ function buildUtility(settings, watch) {
 
 function buildActivities(settings) {
     const group = new Adw.PreferencesGroup({ title: 'Activities' });
-    for (const [key, title] of ACTIVITIES) {
-        const row = new Adw.SwitchRow({ title });
+    for (const [key, title, subtitle = ''] of ACTIVITIES) {
+        const row = new Adw.SwitchRow({ title, subtitle });
         settings.bind(key, row, 'active', Gio.SettingsBindFlags.DEFAULT);
         group.add(row);
     }

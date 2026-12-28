@@ -1,12 +1,15 @@
+import { nextMidnight, startOfDay } from './calendar.js';
 import { percentOf } from './format.js';
 import { normalizePins } from './pins.js';
-import { PAGES, TIMINGS, WIDGETS } from './tokens.js';
+import { FLOORS, PAGES, TIMINGS, WIDGETS } from './tokens.js';
 
 const RANKS = Object.freeze({ status: 0, notice: 1, elapsed: 2, level: 3 });
+const HOLDING_PAGES = new Set(['home', 'media']);
 const WAITING_KINDS = new Set(['notice', 'elapsed']);
 const MS_PER_SECOND = 1000;
 const MS_PER_MINUTE = 60000;
 const US_PER_MS = 1000;
+const US_PER_SECOND = 1000000;
 const MAX_COUNTDOWN_MS = 24 * 60 * MS_PER_MINUTE;
 const ELAPSED_ITEM = Object.freeze({ title: 'Time is up', detail: 'Focus countdown finished' });
 
@@ -38,6 +41,8 @@ export function createInitialState() {
         fullscreen: false,
         menuOpen: false,
         open: null,
+        floor: 0,
+        floorGuardUntil: null,
         held: false,
         passing: null,
         queue: [],
@@ -177,17 +182,17 @@ function blocked(state) {
 
 function closed(state) {
     return {
-        open: null, visiting: null, pinned: false, held: false, openAt: null, closeAt: null,
+        open: null, floor: 0, floorGuardUntil: null, visiting: null, pinned: false, held: false, openAt: null, closeAt: null,
         guardUntil: null, suppressed: state.hovered,
     };
 }
 
 function openPreferred(state, side, at, pinned) {
     if (state.media && (!state.countdown || side !== 'right'))
-        return openCard(state, 'media', at, pinned);
+        return openCard(state, 'media', at, { pinned });
     if (state.countdown)
-        return openCard(state, 'utility', at, pinned, 'timer');
-    return openCard(state, 'clock', at, pinned);
+        return openCard(state, 'utility', at, { pinned, visiting: 'timer' });
+    return openCard(state, 'home', at, { pinned });
 }
 
 function canPreview(state) {
@@ -197,7 +202,7 @@ function canPreview(state) {
 function settle(state, at) {
     const finished = finishCountdown(expirePassing(state, at), at);
     let next = promoteQueue(expireMedia(finished.state, at), at);
-    if (next.held && !next.passing && next.open !== 'media')
+    if (next.held && !next.passing && !HOLDING_PAGES.has(next.open))
         next = { ...next, held: false };
     if (next.closeAt !== null && next.closeAt <= at)
         next = { ...next, ...closed(next) };
@@ -280,11 +285,12 @@ function sense(state, signal, at) {
     }
 }
 
-function openCard(state, page, at, pinned = true, visiting = null) {
+function openCard(state, page, at, { pinned = true, visiting = null, floor = 0 } = {}) {
     if (blocked(state) || !PAGES.includes(page))
         return state;
     return {
-        ...suspendPassing(state, at), open: page, visiting, pinned, held: false, openAt: null,
+        ...suspendPassing(state, at), open: page, floor, visiting, pinned, held: false, openAt: null,
+        floorGuardUntil: floor === state.floor ? state.floorGuardUntil : at + TIMINGS.floorGuardMs,
         closeAt: pinned || state.hovered ? null : at + TIMINGS.hoverCloseGraceMs,
         guardUntil: pinned || state.open ? null : at + TIMINGS.clickGuardMs,
     };
@@ -295,8 +301,21 @@ function turnPage(state, direction, at) {
         return state;
     const index = PAGES.indexOf(state.open) + Math.sign(direction);
     return PAGES[index] && PAGES[index] !== state.open
-        ? openCard(state, PAGES[index], at, state.pinned)
+        ? openCard(state, PAGES[index], at, { pinned: state.pinned })
         : state;
+}
+
+function goToPage(state, page, at) {
+    if (state.open === null || page === state.open && state.floor === 0)
+        return state;
+    return openCard(state, page, at, { pinned: state.pinned });
+}
+
+function turnFloor(state, requested, at) {
+    if (state.open !== 'home' || !Number.isInteger(requested))
+        return state;
+    const floor = clamp(requested, 0, FLOORS.length - 1);
+    return floor === state.floor ? state : openCard(state, 'home', at, { pinned: state.pinned, floor });
 }
 
 function closeCard(state) {
@@ -316,7 +335,7 @@ function enter(state, gesture, at) {
     return { ...next, openAt: next.openAt ?? at + TIMINGS.hoverOpenMs };
 }
 
-function leave(state, at) {
+function leave(state, gesture, at) {
     const next = { ...state, hovered: false, suppressed: false, openAt: null };
     if (isHeld(state)) {
         const remainingMs = Math.max(state.passing.remainingMs, TIMINGS.hoverCloseGraceMs);
@@ -324,7 +343,8 @@ function leave(state, at) {
     }
     if (!state.open || state.pinned || state.held)
         return next;
-    return { ...next, closeAt: state.closeAt ?? at + TIMINGS.hoverCloseGraceMs };
+    const closeAt = at + (gesture.vacated ? TIMINGS.shrinkGraceMs : TIMINGS.hoverCloseGraceMs);
+    return { ...next, closeAt: Math.min(state.closeAt ?? closeAt, closeAt) };
 }
 
 function resetInteraction(state, gesture, at) {
@@ -353,6 +373,32 @@ function seekMedia(state, requestedUs, at) {
     return {
         state: { ...state, media: { ...media, positionUs, sampledAt: at } },
         commands: [{ to: 'media', action: 'seek', positionUs }],
+    };
+}
+
+function skipMedia(state, seconds, at) {
+    const { media } = state;
+    if (!media?.canSeek || !Number.isFinite(seconds) || seconds === 0)
+        return still(state);
+    if (media.lengthUs <= 0) {
+        const offsetUs = Math.round(seconds * US_PER_SECOND);
+        return { state, commands: [{ to: 'media', action: 'skip', positionUs: null, offsetUs }] };
+    }
+    const fromUs = mediaPosition(media, at);
+    const positionUs = Math.round(clamp(fromUs + seconds * US_PER_SECOND, 0, media.lengthUs));
+    return {
+        state: { ...state, media: { ...media, positionUs, sampledAt: at } },
+        commands: [{ to: 'media', action: 'skip', positionUs, offsetUs: Math.round(positionUs - fromUs) }],
+    };
+}
+
+function hold(state, active, at) {
+    if (!HOLDING_PAGES.has(state.open) || state.passing)
+        return state;
+    return {
+        ...state,
+        held: Boolean(active),
+        closeAt: active || state.pinned || state.hovered ? null : at + TIMINGS.hoverCloseGraceMs,
     };
 }
 
@@ -417,12 +463,16 @@ function touch(state, gesture, at) {
         if (gesture.target === 'backdrop' || gesture.target === 'close')
             return still(closeCard(state));
         return still(state.open
-            ? openCard(state, state.open, at, true, state.visiting)
+            ? openCard(state, state.open, at, { visiting: state.visiting, floor: state.floor })
             : openPreferred(state, gesture.side ?? state.side, at, true));
     case 'open':
         return still(openCard(state, gesture.kind, at));
     case 'swipe':
         return still(turnPage(state, gesture.step, at));
+    case 'go':
+        return still(goToPage(state, gesture.page, at));
+    case 'floor':
+        return still(turnFloor(state, gesture.floor, at));
     case 'toggle':
         return still(state.open ? closeCard(state) : openPreferred(state, null, at, true));
     case 'demote':
@@ -435,16 +485,15 @@ function touch(state, gesture, at) {
     case 'enter':
         return still(enter(state, gesture, at));
     case 'leave':
-        return still(leave(state, at));
-    case 'scrub':
-        if (state.open !== 'media' || state.passing)
-            return still(state);
-        return still({ ...state, held: gesture.active,
-            closeAt: gesture.active || state.pinned || state.hovered ? null : at + TIMINGS.hoverCloseGraceMs });
+        return still(leave(state, gesture, at));
+    case 'hold':
+        return still(hold(state, gesture.active, at));
     case 'media':
         return commandMedia(state, gesture.action);
     case 'seek':
         return seekMedia(state, gesture.positionUs, at);
+    case 'skip':
+        return skipMedia(state, gesture.seconds, at);
     case 'timer':
         return controlTimer(state, gesture, at);
     case 'wind':
@@ -500,11 +549,16 @@ function passingFace({ kind, item }) {
 
 function cardFace(state, countdown, at) {
     const { media, open } = state;
+    const minute = at - at % MS_PER_MINUTE;
     switch (open) {
+    case 'calendar':
+        return { tag: open, today: startOfDay(at) };
     case 'apps':
         return { tag: open, ids: state.pinnedApps };
-    case 'clock':
-        return { tag: open, minute: at - at % MS_PER_MINUTE };
+    case 'home':
+        return state.floor === 0 ? { tag: open, floor: 0, minute } : { tag: open, floor: state.floor };
+    case 'notifications':
+        return { tag: open, minute };
     case 'media':
         return {
             tag: open,
@@ -569,7 +623,8 @@ function computeWakeAt(state, face, at) {
         state.countdown?.tag === 'running' ? state.countdown.endsAt : null,
         countdownTickAt(state, face, at),
         state.fullscreen ? null : mediaTickAt(face, at),
-        face.tag === 'clock' ? face.minute + MS_PER_MINUTE : null,
+        face.minute === undefined ? null : face.minute + MS_PER_MINUTE,
+        face.tag === 'calendar' ? nextMidnight(at) : null,
         state.openAt,
         state.closeAt,
     ].filter(candidate => candidate !== null);

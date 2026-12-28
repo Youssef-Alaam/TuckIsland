@@ -45,6 +45,7 @@ export function createDesk({
             settings,
             host,
             emitSignal,
+            getFace,
             isExpanded: () => Boolean(getState().open || getState().drag || getState().menuOpen),
         }));
         attach('power', () => attachPower({ scope, settings, emitSignal }));

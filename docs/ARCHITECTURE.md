@@ -1,4 +1,4 @@
-# DynamicIsland v2 architecture
+# DynamicIsland v3 architecture
 
 DynamicIsland runs in GNOME Shell 49 on Fedora 43. The extension composes a pure JavaScript reducer, native Shell actors and desktop adapters. Preferences runs in a separate GTK process. Both processes use the same pin rules and GSettings store.
 
@@ -6,29 +6,45 @@ DynamicIsland runs in GNOME Shell 49 on Fedora 43. The extension composes a pure
 
 1. Desktop adapters submit `sense` events. The Shell surface submits `touch` events. Each event carries a timestamp in milliseconds.
 2. The conductor serializes events in a bounded mailbox. It passes each event to `step(state, event)` in [island.js](../extension/core/island.js).
-3. The reducer settles deadlines, applies the event and returns the next state, face, commands and earliest wake. It stores plain data, including desktop IDs. Actors and application objects stay in the Shell process.
+3. The reducer settles deadlines, applies the event and returns the next state, face, commands and earliest wake. It stores plain data, including desktop IDs. Notification text and system actions never enter it. Actors and application objects stay in the Shell process.
 4. The conductor renders before executing commands. This releases the card grab before a calendar command opens GNOME’s menu. Reentrant events wait in the mailbox.
 5. The scheduler keeps at most one pending wake. Disabling the extension stops the conductor, detaches desktop sources and disposes the surface in reverse registration order. Locking carries the countdown across the session change.
 
 ## Interaction and time
 
-The carousel order lives in [tokens.js](../extension/core/tokens.js). The reducer opens the preferred page and moves one step per `swipe` gesture, keeping the pinned state. Entering a split face chooses the side under the pointer. A peek grows by 8 × 4 logical pixels. A click during peek pins immediately. The first 180 ms of a newly opened hover card catch a click before it can activate a control.
+The carousel order lives in [tokens.js](../extension/core/tokens.js). The reducer opens the preferred page and moves one step per `swipe` gesture, or straight to a page on `go`, keeping the pinned state. Home adds a `floor`, which only the `floor` gesture changes and which returns to 0 on every other page change. Entering a split face chooses the side under the pointer. A peek grows by 8 × 4 logical pixels. A click during peek pins immediately. The first 180 ms of a newly opened hover card catch a click before it can activate a control.
 
-Leaving starts a 380 ms grace period. Reentry cancels it. A seek grab suspends closure until release. Escape, panel menus, Overview and drag completion suppress reopening while the pointer remains inside. A partial modal grab is popped immediately. Only pinned cards take a modal grab. Both kinds of card block notification banners while open.
+Leaving starts a 380 ms grace period. Reentry cancels it. Dragging any slider suspends closure until release. Escape, panel menus, Overview and drag completion suppress reopening while the pointer remains inside. A partial modal grab is popped immediately. Only pinned cards take a modal grab. Both kinds of card block notification banners while open.
 
-Passing feedback has a finite dwell. Readable items pause on hover and can wait in a bounded queue. No passing item covers an open page. A completed timer closes any page first, including a pinned one, so the keyboard grab never returns by itself. It emits one completion command and one persistence update. The timer adapter posts a critical notification. A hidden countdown retains its absolute deadline. Only a visible running countdown or an expanded playing track needs a one-second refresh. Time & Date wakes once per minute while open. Playing compact media and idle have no periodic work.
+Passing feedback has a finite dwell. Readable items pause on hover and can wait in a bounded queue. No passing item covers an open page. A completed timer closes any page first, including a pinned one, so the keyboard grab never returns by itself. It emits one completion command and one persistence update. The timer adapter posts a critical notification. A hidden countdown retains its absolute deadline. Only a visible running countdown or an expanded playing track needs a one-second refresh. Home's upper floor and Notifications wake once per minute while open, and Calendar wakes at midnight. Idle and paused media have no periodic work. Playing compact media runs only the wave described below.
 
 ## Shell integration
 
 [host.js](../extension/shell/host.js) places the Chrome actor above the panel with fullscreen tracking and no strut. LayoutManager owns visibility and decides it from the allocated position, which is missing for a new actor and stale for a hidden one. The host therefore allocates the root on the primary monitor and refreshes visibility after mounting and after monitor changes. The reducer’s `fullscreen` flag follows whether the root is mapped, so the timer keeps ticking when Overview opens over a fullscreen window. The date button stays mapped and reactive for Super+V. Its container is transparent and excluded from picking, and its button leaves keyboard traversal. The host restores opacity, picking and focus on disposal. GNOME removes the Ctrl+Alt+Tab group when its root is destroyed.
 
-[geometry.js](../extension/core/geometry.js) centers every face on the primary monitor and clamps width against the two panel allocations in physical order. The reactive root immediately covers the destination, including the monitor’s top edge. Its child housing starts two logical pixels below that edge. Radius styling belongs to a leaf background. The view is clipped and centered during the transition.
+[topBar.js](../extension/shell/topBar.js) applies `minimal-top-bar`, on by default. It makes the panel transparent and leaves only the workspace switcher and the island. The right side and other extensions' indicators become transparent, excluded from picking and removed from keyboard traversal. They stay mapped, because the Action Panel mirrors Quick Settings and Super+S still opens it. Blur my Shell draws its blur in a `bms-panel` group inside `panelBox`. The extension hides that group, and does so again whenever Blur my Shell adds a new one. Blur my Shell never changes that group's visibility, so the two do not compete. Turning the setting off or disabling the extension restores every actor.
 
-[motion.js](../extension/shell/motion.js) samples an underdamped spring on a finite Clutter timeline. An unchanged target leaves a running spring alone. Retargeting carries the last position and velocity. Expansion settles at 420 ms, collapse at 320 ms and press at 200 ms before Shell speed adjustment. Pages slide for 180 ms by translation and opacity. Buttons press in to 0.97. Reduced motion snaps to every endpoint. The extension attaches no effects.
+[geometry.js](../extension/core/geometry.js) centers every face on the primary monitor and clamps width against the two panel allocations in physical order. The reactive root immediately covers the destination, including the monitor’s top edge. Its child housing starts two logical pixels below that edge. Radius styling belongs to a leaf background. A card growing out of a pill is clipped and centered during the transition. A card changing height stays anchored to its top edge while the pager follows the moving bottom edge.
 
-[scroll.js](../extension/shell/scroll.js) sends horizontal scrolling to the carousel and vertical scrolling to a visible timer. [swipe.js](../extension/core/swipe.js) turns one page per flick. A flick ends when the touchpad reports a finish or stays quiet for 220 ms.
+Shrinking the Action Panel can leave the pointer below the card. The hit region shrinks at once, so the desktop underneath gets its clicks back. The surface remembers the old rectangle and the reducer grants 800 ms instead of 380 ms while the pointer rests there. A cursor listener exists only during that wait and ends it as soon as the pointer moves elsewhere.
+
+[motion.js](../extension/shell/motion.js) samples an underdamped spring on a finite Clutter timeline. An unchanged target leaves a running spring alone. Retargeting carries the last position and velocity. Expansion settles at 420 ms, collapse at 320 ms, a height change between cards at 340 ms and press at 200 ms before Shell speed adjustment. The floor offset is a fourth spring dimension beside width, height and radius, so reversing a floor change continues from the current position. Pages slide for 180 ms by translation and opacity. Buttons press in to 0.97. Reduced motion snaps to every endpoint. The extension uses no shader effects, and the unslop gate also rejects the scroll view's built-in `vfade` style.
+
+[wave.js](../extension/shell/wave.js) moves the three bars shown while media plays. It is the only repeating animation. Each bar has one native Clutter transition on `scale_y`, a sine that starts 160 ms after its neighbor's, so no JavaScript runs per frame and nothing is laid out again. It does not follow the audio. The transitions exist only while the media is playing, the bars are mapped and animations are enabled. Pausing, opening a card, fullscreen, reduced motion and disabling remove them at once and return the bars to fixed heights. The unslop gate allows one repeating transition in that file and requires the condition around it.
+
+[scroll.js](../extension/shell/scroll.js) is the only scroll handler. Every scroll view turns its own mouse scrolling off, and the unslop gate enforces it. [scrollAxis.js](../extension/core/scrollAxis.js) locks each flick to one axis. Horizontal scrolling always turns pages, also over a list. Vertical scrolling goes to the list on Notifications and To-Do, to the floor on Home, and to the countdown only on the timer page. One flick turns one page or one floor. It ends when the touchpad reports a finish or stays quiet for 220 ms.
+
+For 340 ms after a floor change, the surface swallows presses on the Action Panel's top bar, so a button that slides under a resting pointer cannot lock or suspend the session.
 
 While a card owns the grab, the surface returns lost keyboard focus to the root. When any other grab ends it rechecks the pointer, because no crossing event arrives for a pointer that left during that grab.
+
+## Icons and type
+
+[glyphs.js](../extension/core/glyphs.js) maps short keys and GNOME symbolic names to glyphs, and swaps directional ones in right-to-left sessions. [icons.js](../extension/shell/icons.js) loads each glyph once as a `Gio.FileIcon`. Anything it does not know, such as an app icon, passes through unchanged.
+
+`St.Icon` recolors a `-symbolic.svg` file by forcing `fill` on its shapes. It ignores `stroke`, so a stroked icon would stay white on an active tile and its open paths would fill in. Every glyph is therefore drawn as filled outlines, and the style gate rejects strokes. The Action Panel probe samples the pixels of active and inactive tiles.
+
+St parses a quoted font name only at the start of `font-family` and drops the whole declaration otherwise. The stacks in the stylesheet are unquoted for that reason, and the `pages` probe checks the resolved font.
 
 ## App Shelf
 
@@ -36,14 +52,32 @@ While a card owns the grab, the surface returns lost keyboard focus to the root.
 
 [dropTarget.js](../extension/shell/dropTarget.js) accepts native AppIcon sources that resolve to the same installed Shell application. A temporary drag monitor tracks exits. Hover shows the app, duplicate warning or capacity warning. The drop delegate performs the sole edit. GNOME Shell 49 normally persists the grid on every drag end, even after a cancelled drop. For an island drop only, the delegate replaces that single save with a redisplay of the saved layout. It restores the original method before redisplay, returns an app without a saved position to the slot it had when the drag began, and also cleans up on cancellation, Overview exit or disable. See [ADR 0002](adr/0002-permanent-island.md).
 
+## Controls and notifications
+
+[live.js](../extension/sources/live.js) gives every new source the same lifecycle. The first subscriber connects its signals and the last release disconnects them. Views subscribe in `wake()` and release in `sleep()`. The surface puts a view to sleep when another view replaces it, when the card closes for any reason, when rendering throws and when the root is destroyed. `countSubscriptions()` reports the total, which the probes require to be 0 whenever the island is closed.
+
+| Source | Owner of the data | Notes |
+| --- | --- | --- |
+| [sliders.js](../extension/sources/sliders.js) | Shell's shared mixer control and brightness manager | Buttons change volume in 5% steps up to 100% |
+| [toggles.js](../extension/sources/toggles.js) | Quick Settings items | Private fields, see [ADR 0003](adr/0003-control-center-mirrors.md) |
+| [layouts.js](../extension/sources/layouts.js) | Shell's input source manager | Hidden with one source |
+| [session.js](../extension/sources/session.js) | Shell's system actions | Unavailable actions are hidden |
+| [notifications.js](../extension/sources/notifications.js) | Shell's message tray | Newest 20, transient ones skipped |
+
+The Notifications page marks entries as read 600 ms after it opens, so GNOME does not show them again as banners when the card closes. Bodies are reduced to one plain line. Opening an entry closes the island first, then activates the notification.
+
+[remote.js](../extension/core/remote.js) lists the signals and gestures that D-Bus callers may send. Lock, Sleep, Power off, Screenshot and System settings have no gesture. Only [home.js](../extension/shell/home.js) calls them, and the unslop gate rejects other callers. `GetState` reports the reducer state and the face, so it cannot contain notification text.
+
+While an open card shows a volume or brightness slider, [osd.js](../extension/sources/osd.js) drops the matching on-screen level on the primary monitor.
+
 ## Utility slot
 
-[utility.js](../extension/sources/utility.js) owns `utility-widget` and `todo-items`. [todos.js](../extension/core/todos.js) parses the JSON array defensively, edits it immutably and picks the four visible rows. Settings changes return to the reducer as signals, so the island and Preferences stay in step.
+[utility.js](../extension/sources/utility.js) owns `utility-widget` and `todo-items`. [todos.js](../extension/core/todos.js) parses the JSON array defensively, and edits it immutably. Settings changes return to the reducer as signals, so the island and Preferences stay in step.
 
 [clipboard.js](../extension/sources/clipboard.js) listens to the selection’s `owner-changed` signal while the clipboard widget is chosen. Texts stay inside that adapter. The reducer, its faces and the D-Bus state carry only numeric entry IDs, and the card asks the adapter for a shortened preview.
 
 ## Verification
 
-Run `bash scripts/verify.sh` for the static gates, dual-runtime suite, isolated Shell probes and package inspection. Run `bash scripts/screenshot-prefs.sh` for the separate Libadwaita process. Each graphical run has a temporary home, keyfile settings backend, private buses and a virtual Wayland monitor. The coexistence probe copies an installed Blur my Shell extension into that temporary environment when available.
+Run `bash scripts/verify.sh` for the static gates, dual-runtime suite, isolated Shell probes and package inspection. Run `bash scripts/screenshot-prefs.sh` for the separate Libadwaita process. Each graphical run has a temporary home, keyfile settings backend, private buses and a virtual Wayland monitor. The coexistence probe copies an installed Blur my Shell extension into that temporary environment when available. It compares every top-bar pixel away from the workspace switcher and the island with the wallpaper, then checks that turning the setting off and disabling the extension restore the blurred bar.
 
-The probes drive real virtual input for hover, dismissal, Grid and Dash drags, shortcuts, scrubbing and Preferences. Fixtures supply media metadata, power and Bluetooth events. A GTK fullscreen client exercises hiding, OSD routing and countdown completion. The HiDPI run checks idle work over 60 seconds before applying a 2× Shell theme scale. Another session makes the second of two virtual monitors primary and checks fullscreen on each. These probes measure extension behavior. They do not measure hardware scanout, GPU power or physical device events.
+The probes drive real virtual input for hover, dismissal, page and floor changes, sliders, toggles, notifications, Grid and Dash drags, shortcuts, scrubbing and Preferences. Fixtures supply media metadata, power and Bluetooth events. [probe-fixtures.js](../scripts/probe-fixtures.js) also stands in for hardware a headless session lacks: the audio sink, display backlight, battery, Wi-Fi, Bluetooth, power profiles, Night Light and the right to lock, suspend or power off. Dark Style, Do Not Disturb, input sources, the screenshot tool and the message tray are the real ones. A GTK fullscreen client exercises hiding, OSD routing and countdown completion. The HiDPI run checks idle work over 60 seconds before applying a 2× Shell theme scale. Another session makes the second of two virtual monitors primary and checks fullscreen on each. These probes measure extension behavior. They do not measure hardware scanout, GPU power or physical device events.

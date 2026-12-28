@@ -15,11 +15,13 @@ if [[ -z "${ISLAND_SUITE:-}" ]]; then
     return "$status"
   }
   PIDS=()
-  lane hidpi monitors &
+  lane hidpi feed &
   PIDS+=("$!")
-  lane media shelf &
+  lane shelf actions floors &
   PIDS+=("$!")
-  lane activity pages utility &
+  lane system exits pages &
+  PIDS+=("$!")
+  lane activity media utility monitors &
   PIDS+=("$!")
   STATUS=0
   for pid in "${PIDS[@]}"; do
@@ -39,7 +41,7 @@ case "$SUITE" in
     ;;
   activity)
     EXPECTED=(
-      02-compact-media 02b-paused 02c-source-icon 03-compact-timer 04-split-media-timer
+      02-compact-media 02d-wave-frame 02b-paused 02c-source-icon 03-compact-timer 04-split-media-timer
       05-osd-volume 05b-microphone 05c-brightness
       06-status-power 07-status-bluetooth
       09b-timer-presets 10-timer-elapsed 11-notice
@@ -65,13 +67,34 @@ case "$SUITE" in
       19-settings-timer 19b-settings-todo 19c-settings-clipboard
     )
     ;;
+  actions)
+    EXPECTED=(
+      21-home-actions 21b-home-actions-minimal 21c-home-actions-arabic 21d-home-actions-toggled
+    )
+    ;;
+  floors)
+    EXPECTED=(21e-floor-turn)
+    ;;
+  system)
+    EXPECTED=(22-media-mixer 22b-media-muted-live)
+    ;;
+  exits)
+    EXPECTED=()
+    ;;
+  feed)
+    EXPECTED=(
+      23-calendar 23b-calendar-other-month
+      24-notifications-empty 24b-notifications 24c-notifications-scrolled
+      17d-todo-scrolled
+    )
+    ;;
   monitors)
     MONITORS="1920x1080 1600x900"
     EXPECTED=()
     ;;
   hidpi)
     MONITORS="2560x1600"
-    EXPECTED=(14-hidpi-2560x1600)
+    EXPECTED=(14-hidpi-2560x1600 14b-hidpi-home-actions)
     ;;
   *)
     echo "screenshot: unknown suite $SUITE" >&2

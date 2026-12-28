@@ -3,7 +3,15 @@ import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
 import { MAX_CLIPS, MAX_TODOS } from '../core/tokens.js';
-import { addPressFeedback, createColumn, createLabel, createRow, createTextButton, setText } from './pill.js';
+import {
+    addPressFeedback,
+    createColumn,
+    createIcon,
+    createLabel,
+    createRow,
+    createTextButton,
+    setText,
+} from './pill.js';
 
 function createListRow(onClick, params = {}) {
     const content = createRow('di-list-content', { x_expand: true });
@@ -33,6 +41,7 @@ export function createTodoCard(emitGesture, { editTodo }) {
         hscrollbar_policy: St.PolicyType.NEVER,
         vscrollbar_policy: St.PolicyType.AUTOMATIC,
         overlay_scrollbars: true,
+        enable_mouse_scrolling: false,
         y_expand: true,
         child: list,
     });
@@ -43,7 +52,7 @@ export function createTodoCard(emitGesture, { editTodo }) {
         let id = null;
         const { button, content, label } = createListRow(() => editTodo('toggle', id),
             { accessible_role: Atk.Role.CHECK_BOX });
-        const tick = new St.Icon({ icon_name: 'object-select-symbolic', style_class: 'di-tick' });
+        const tick = createIcon('check', 'di-tick');
         const mark = new St.Bin({ style_class: 'di-mark', child: tick, y_align: Clutter.ActorAlign.CENTER });
         content.insert_child_below(mark, label);
         list.add_child(button);
@@ -98,7 +107,7 @@ export function createTodoCard(emitGesture, { editTodo }) {
         }
         previousCount = items.length;
     };
-    return { actor, update };
+    return { actor, update, scrollBy: delta => scroll.vadjustment.adjust_for_scroll_event(delta) };
 }
 
 export function createClipboardCard(clipboard) {

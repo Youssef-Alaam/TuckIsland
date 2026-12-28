@@ -6,8 +6,11 @@ OBJECT="/org/dynamicisland/Control"
 IFACE="org.dynamicisland.Control"
 
 usage() {
-  echo "Usage: islandctl.sh state | hover enter|leave | open apps|clock|media|utility|settings | swipe left|right | pin add|remove|move ID [INDEX] | drag [ID] | timer start <min> | timer stop | signal <json> | gesture <json> | reset" >&2
+  echo "Usage: islandctl.sh state | hover enter|leave | open PAGE | go PAGE | swipe left|right | floor time|actions | skip SECONDS | pin add|remove|move ID [INDEX] | drag [ID] | timer start <min> | timer stop | signal <json> | gesture <json> | reset" >&2
+  echo "PAGE is calendar, apps, home, media, notifications, utility or settings" >&2
 }
+
+PAGE_NAMES='^(calendar|apps|home|media|notifications|utility|settings)$'
 
 call() {
   local method="$1"
@@ -46,8 +49,22 @@ case "$cmd" in
     call SendGesture "$(gvariant_string "{\"tag\":\"$1\"}")"
     ;;
   open)
-    [[ $# -eq 1 && "$1" =~ ^(apps|clock|media|utility|settings)$ ]] || { usage; exit 2; }
+    [[ $# -eq 1 && "$1" =~ $PAGE_NAMES ]] || { usage; exit 2; }
     call SendGesture "$(gvariant_string "{\"tag\":\"open\",\"kind\":\"$1\"}")"
+    ;;
+  go)
+    [[ $# -eq 1 && "$1" =~ $PAGE_NAMES ]] || { usage; exit 2; }
+    call SendGesture "$(gvariant_string "{\"tag\":\"go\",\"page\":\"$1\"}")"
+    ;;
+  floor)
+    [[ $# -eq 1 && "$1" =~ ^(time|actions)$ ]] || { usage; exit 2; }
+    FLOOR=0
+    [[ "$1" == actions ]] && FLOOR=1
+    call SendGesture "$(gvariant_string "{\"tag\":\"floor\",\"floor\":$FLOOR}")"
+    ;;
+  skip)
+    [[ $# -eq 1 && "$1" =~ ^-?[1-9][0-9]*$ ]] || { usage; exit 2; }
+    call SendGesture "$(gvariant_string "{\"tag\":\"skip\",\"seconds\":$1}")"
     ;;
   swipe)
     [[ $# -eq 1 && "$1" =~ ^(left|right)$ ]] || { usage; exit 2; }

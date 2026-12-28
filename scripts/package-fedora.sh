@@ -47,6 +47,7 @@ gnome-extensions pack "$ROOT/extension" \
   --out-dir "$OUT_DIR" \
   --schema="schemas/org.gnome.shell.extensions.dynamic-island.gschema.xml" \
   --extra-source=core \
+  --extra-source=icons \
   --extra-source=shell \
   --extra-source=sources
 
@@ -72,23 +73,46 @@ REQUIRED=(
   core/island.js
   core/pins.js
   core/spring.js
-  core/swipe.js
+  core/calendar.js
+  core/controls.js
+  core/glyphs.js
+  core/feed.js
+  core/remote.js
+  core/scrollAxis.js
   core/clips.js
   core/todos.js
   shell/dropTarget.js
   shell/shelf.js
   shell/lists.js
   shell/scroll.js
+  shell/home.js
+  shell/icons.js
+  shell/month.js
+  shell/notifications.js
+  shell/pager.js
+  shell/slider.js
   sources/apps.js
   sources/clipboard.js
   sources/utility.js
+  sources/layouts.js
+  sources/live.js
+  sources/notifications.js
+  sources/session.js
+  sources/sliders.js
+  sources/toggles.js
   shell/surface.js
+  shell/topBar.js
+  shell/wave.js
   sources/desk.js
 )
 
 if [[ -f "$ROOT/extension/prefs.js" ]]; then
   REQUIRED+=("prefs.js")
 fi
+
+for icon in "$ROOT/extension/icons"/*.svg; do
+  REQUIRED+=("icons/$(basename "$icon")")
+done
 
 for entry in "${REQUIRED[@]}"; do
   if ! printf '%s\n' "$LISTING" | grep -Fxq "$entry"; then

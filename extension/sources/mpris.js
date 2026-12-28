@@ -447,15 +447,16 @@ function watchPlayers({ emitMedia, now }) {
         }
     };
 
-    const seek = (player, positionUs) => {
+    const moveTo = (player, positionUs, offsetUs) => {
         const { track } = player;
-        if (GLib.Variant.is_object_path(track.trackId)) {
+        if (positionUs !== null)
+            player.track = { ...track, positionUs, sampledAt: now() };
+        if (positionUs !== null && GLib.Variant.is_object_path(track.trackId)) {
             command(player, PLAYER_INTERFACE, 'SetPosition',
                 new GLib.Variant('(ox)', [track.trackId, Math.round(positionUs)]));
             return;
         }
-        const offsetUs = Math.round(positionUs - currentPosition(track, now()));
-        command(player, PLAYER_INTERFACE, 'Seek', new GLib.Variant('(x)', [offsetUs]));
+        command(player, PLAYER_INTERFACE, 'Seek', new GLib.Variant('(x)', [Math.round(offsetUs)]));
     };
 
     const raise = player => {
@@ -468,7 +469,7 @@ function watchPlayers({ emitMedia, now }) {
             command(player, ROOT_INTERFACE, 'Raise');
     };
 
-    const perform = ({ action, positionUs }) => {
+    const perform = ({ action, positionUs, offsetUs }) => {
         const player = activePlayer();
         if (player === null)
             return;
@@ -486,7 +487,10 @@ function watchPlayers({ emitMedia, now }) {
             raise(player);
             break;
         case 'seek':
-            seek(player, positionUs);
+            moveTo(player, positionUs, positionUs - currentPosition(player.track, now()));
+            break;
+        case 'skip':
+            moveTo(player, positionUs, offsetUs);
             break;
         }
     };

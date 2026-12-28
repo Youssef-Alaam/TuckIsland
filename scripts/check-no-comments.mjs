@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
 const TARGETS = ['extension', 'tests', 'scripts'];
-const EXTENSIONS = new Set(['.js', '.mjs', '.css', '.xml', '.sh']);
+const EXTENSIONS = new Set(['.js', '.mjs', '.css', '.xml', '.svg', '.sh']);
 
 function lineAt(text, index) {
     let line = 1;
@@ -477,7 +477,7 @@ for (const file of files) {
         scanJs(text, rel, violations);
     else if (extension === '.css')
         scanCss(text, rel, violations);
-    else if (extension === '.xml')
+    else if (extension === '.xml' || extension === '.svg')
         scanXml(text, rel, violations);
     else if (extension === '.sh')
         scanSh(text, rel, violations);

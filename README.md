@@ -1,33 +1,61 @@
 <img src="assets/icon.svg" width="64" height="64" alt="">
 
-# DynamicIsland v2
+# DynamicIsland v3
 
 A permanent, pure black island for Fedora Linux 43 Workstation and GNOME Shell 49 on Wayland. It sits at the top center of the primary monitor and hides in fullscreen.
 
 ## Using the island
 
-Hover the island for 200 ms to open it, then swipe sideways between five pages. Four-pixel dots along the bottom edge show where you are.
+Hover the island for 200 ms to open it, then swipe sideways between seven pages. The dots along the bottom edge show where you are. Click one to jump to its page.
 
-| Swipe left | Home | Swipe right | Twice | Three times |
-| --- | --- | --- | --- | --- |
-| Apps | Time & Date | Now Playing | Utility slot | Settings |
+| 1 | 2 | 3 | 4 | 5 | 6 | 7 |
+| --- | --- | --- | --- | --- | --- | --- |
+| Calendar | Apps | Home | Now Playing | Notifications | Utility slot | Settings |
 
-- Hovering opens Time & Date. While media is loaded it opens Now Playing, and while only a timer is active it opens the timer. On a split island, the left side opens media and the right side opens the timer.
+- Hovering opens Home. While media is loaded it opens Now Playing, and while only a timer is active it opens the timer. On a split island, the left side opens media and the right side opens the timer.
 - Swipe with two fingers on a touchpad, tilt a mouse wheel, or press Left and Right in a card you clicked. One flick turns one page. Swiping follows GNOME's scroll direction, so the touchpad's natural scrolling setting applies.
 - Click the housing to keep a card open. Escape or a click outside closes it. Super+Alt+I toggles the card. Ctrl+Alt+Tab includes Dynamic Island.
+- Scroll vertically for the Action Panel on Home, for the lists on Notifications and To-Do, and for the countdown on the timer page.
 - Right-click the housing or press Super+V for the native calendar and notifications. The top-bar clock stays hidden until the extension is disabled.
+
+**Calendar** shows one month. The arrows change it and **Today** returns to the current month.
+
+**Home** has two floors, with dots on its right edge. The upper floor shows the time and date. Scroll down, press Down or click the lower dot for the Action Panel:
+
+- battery level and an input language button that switches to the next configured language
+- Screenshot, System settings, Lock, Sleep and Power off
+- volume and brightness sliders
+- Wi-Fi, Bluetooth, Power Mode, Night Light, Dark Style and Do Not Disturb
+
+Controls your computer does not support are hidden or dimmed. Power off opens GNOME's usual confirmation.
+
+**Now Playing** has a seek bar, previous, play and next, and buttons that jump 10 seconds back or forward when the player can seek. Below them, a volume row stays available even when nothing is playing, with mute, volume down, a slider and volume up.
+
+**Notifications** lists up to 20 notifications, newest first. Click one to open it, or dismiss it on its right. Resting on the page marks them as read, so they do not appear again as banners.
 
 **Apps** holds up to four shortcuts. Drag an app from the Dash or App Grid onto the highlighted island in Overview, or choose **Add apps**. Right-click a tile or press the Menu key to remove it.
 
 **Utility slot** shows one of three widgets. Choose it on the Settings page or in Preferences.
 
-- **Timer** has 5, 25 and 50 minute presets. Scroll up or down over an active timer to change it by a minute per step. Quick Settings also has a focus timer control. Completion posts a critical notification even in fullscreen. A running timer stays reachable from its own pill when another widget is chosen.
+- **Timer** has 5, 25 and 50 minute presets. Scroll up or down on the timer page to change a running timer by a minute per step. Quick Settings also has a focus timer control. Completion posts a critical notification even in fullscreen. A running timer stays reachable from its own pill when another widget is chosen.
 - **To-Do** saves up to 20 tasks in GSettings in a scrollable list. Click a task to check or uncheck it.
 - **Clipboard** keeps the last five unique texts in memory. Click one to copy it back. The island watches the clipboard only while this widget is chosen, never writes entries to disk, skips entries marked secret by a password manager, and forgets everything when the extension stops or the screen locks.
 
+## Minimal top bar
+
+The top bar is transparent and shows only the workspace switcher on the left and the island. This also hides the panel blur of Blur my Shell. Super+S still opens Quick Settings. Turn off **Minimal top bar** in Preferences, or set `minimal-top-bar` to `false`, to get the full bar back.
+
+The setting hides every other indicator, including GNOME's screen recording and sharing indicators.
+
 ## Activities
 
-MPRIS players provide artwork, playback controls and seeking when supported. The island shows volume, microphone and brightness levels, power changes and Bluetooth transitions. GNOME handles the native on-screen display while a card or panel menu is open and in fullscreen.
+MPRIS players provide artwork, playback controls and seeking when supported. The island shows volume, microphone and brightness levels, power changes and Bluetooth transitions. GNOME handles the native on-screen display while a card or panel menu is open and in fullscreen, except for a level whose slider the open card already shows.
+
+## Icons and fonts
+
+The island draws its controls with its own set of rounded monochrome icons in `extension/icons/`. They are original drawings released with this project and contain no Apple artwork. Pinned apps, media sources and notifications keep their real app icons.
+
+Text uses the first installed font in this list: SF Pro Display, SF Pro Text, Inter, Adwaita Sans. Fedora ships Adwaita Sans, which is based on Inter, so nothing needs installing. For genuine SF Pro, download it from [Apple](https://developer.apple.com/fonts/), put the font files in `~/.local/share/fonts`, run `fc-cache -f`, then log out and back in. Dynamic Island picks it up automatically. Apple's license does not allow bundling the fonts here.
 
 ## Requirements
 
@@ -48,7 +76,7 @@ On Wayland, log out and back in after installing or updating extension code so G
 
 ## Boot auto-start and resource use
 
-GNOME Shell loads Dynamic Island automatically at login. The installer sets `org.gnome.shell disable-user-extensions` to `false` and adds `dynamic-island@fedora.local` to `org.gnome.shell enabled-extensions` without removing your other enabled extensions. The extension has no idle timer. Activity events and visible time changes drive updates.
+GNOME Shell loads Dynamic Island automatically at login. The installer sets `org.gnome.shell disable-user-extensions` to `false` and adds `dynamic-island@fedora.local` to `org.gnome.shell enabled-extensions` without removing your other enabled extensions. The extension has no idle timer. Activity events and visible time changes drive updates. The three bars on the pill repeat a wave while media plays, and stop when you pause, open a card or turn animations off.
 
 ## Uninstallation
 
@@ -78,13 +106,17 @@ This compiles the GSettings schema, bundles `extension/` into `dist/dynamic-isla
 
 [Browse all screenshots and motion samples](artifacts/screenshots/README.md).
 
-| Idle | Time & Date |
+| Home | Action Panel |
 | --- | --- |
-| ![Idle island](artifacts/screenshots/01-idle.png) | ![Time and date](artifacts/screenshots/16-time-home.png) |
+| ![Time and date](artifacts/screenshots/16-time-home.png) | ![Action Panel](artifacts/screenshots/21-home-actions.png) |
+
+| Calendar | Notifications |
+| --- | --- |
+| ![Calendar](artifacts/screenshots/23-calendar.png) | ![Notifications](artifacts/screenshots/24b-notifications.png) |
 
 | Apps | Now Playing |
 | --- | --- |
-| ![Four pinned apps](artifacts/screenshots/01h-shelf-four.png) | ![Now Playing](artifacts/screenshots/08-expanded-media.png) |
+| ![Four pinned apps](artifacts/screenshots/01h-shelf-four.png) | ![Now Playing](artifacts/screenshots/22-media-mixer.png) |
 
 | Timer | To-Do |
 | --- | --- |
@@ -115,11 +147,11 @@ bash scripts/screenshot-prefs.sh
 
 The verification run checks for forbidden comments, runs the unslop style gate, executes the test suites under both `node` and `gjs -m`, captures headless GNOME Shell screenshots and Blur my Shell coexistence checks, and validates Fedora extension packaging. Pass `--skip-screenshots` to skip the headless GNOME Shell screenshot and coexistence runs while still running the static, test, and packaging gates.
 
-The graphical probes run in temporary homes with keyfile settings. `scripts/screenshot.sh` splits its work into independent sessions named `shelf`, `activity`, `media`, `pages`, `utility`, `monitors` and `hidpi`. Set `ISLAND_SUITE` to run one. They run in three parallel lanes, because six shells at once left some hung in the graphics driver. The Preferences probe opens the real GTK window from the island and drives it with virtual input.
+The graphical probes run in temporary homes with keyfile settings. `scripts/screenshot.sh` splits its work into independent sessions named `shelf`, `activity`, `media`, `pages`, `utility`, `actions`, `floors`, `system`, `exits`, `feed`, `monitors` and `hidpi`. Set `ISLAND_SUITE` to run one. They run in four parallel lanes, because six shells at once left some hung in the graphics driver. The Preferences probe opens the real GTK window from the island and drives it with virtual input.
 
 ## D-Bus Control
 
-These commands affect the current session. Pin edits persist. Move indexes start at zero. Drag previews end when you run `drag` without an ID. Reset clears activity fixtures and the timer while preserving pins.
+These commands affect the current session. Pin edits persist. Move indexes start at zero. Drag previews end when you run `drag` without an ID. Reset clears activity fixtures and the timer while preserving pins. System actions and notification text are not reachable over D-Bus.
 
 ```bash
 bash scripts/islandctl.sh state
@@ -129,7 +161,10 @@ bash scripts/islandctl.sh drag org.gnome.Nautilus.desktop
 bash scripts/islandctl.sh drag
 bash scripts/islandctl.sh hover enter
 bash scripts/islandctl.sh hover leave
-bash scripts/islandctl.sh open apps
+bash scripts/islandctl.sh open home
+bash scripts/islandctl.sh floor actions
+bash scripts/islandctl.sh go notifications
+bash scripts/islandctl.sh skip -10
 bash scripts/islandctl.sh swipe right
 bash scripts/islandctl.sh pin remove org.gnome.Nautilus.desktop
 bash scripts/islandctl.sh timer start 25

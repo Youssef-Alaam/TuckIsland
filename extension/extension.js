@@ -8,9 +8,16 @@ import { createConductor } from './core/conductor.js';
 import { createInitialState } from './core/island.js';
 import { Scope } from './shell/scope.js';
 import { createSurface } from './shell/surface.js';
+import { attachTopBar } from './shell/topBar.js';
 import { createApps } from './sources/apps.js';
 import { createClipboard } from './sources/clipboard.js';
 import { createDesk } from './sources/desk.js';
+import { createLayouts } from './sources/layouts.js';
+import { countSubscriptions } from './sources/live.js';
+import { createNotifications } from './sources/notifications.js';
+import { createSession } from './sources/session.js';
+import { createSliders } from './sources/sliders.js';
+import { createToggles } from './sources/toggles.js';
 import { createUtility } from './sources/utility.js';
 
 const US_PER_MS = 1000;
@@ -85,15 +92,24 @@ export default class DynamicIslandExtension extends Extension {
         const apps = createApps(settings, Shell.AppSystem.get_default(), scope);
         const utility = createUtility(settings, scope);
         const clipboard = createClipboard(settings, scope);
+        const controls = {
+            sliders: createSliders(),
+            toggles: createToggles(),
+            layouts: createLayouts(),
+            session: createSession(scope),
+        };
         const surface = createSurface({
             apps,
             utility,
             clipboard,
+            controls,
+            notifications: createNotifications(),
             now: clock.now,
             preferences: () => this.openPreferences(),
             scope,
             emitGesture: gesture => dispatch({ type: 'touch', at: clock.now(), gesture }),
         });
+        attachTopBar(settings, scope);
         const getLayout = () => surface.getLayout();
         const desk = createDesk({
             extension: this,
@@ -122,6 +138,7 @@ export default class DynamicIslandExtension extends Extension {
             hasWake: () => this._conductor.hasWake(),
             getHost: () => surface.getHost(),
             now: clock.now,
+            subscriptions: countSubscriptions,
         };
     }
 
