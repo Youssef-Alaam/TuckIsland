@@ -6,6 +6,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { createConductor } from './core/conductor.js';
 import { createInitialState } from './core/island.js';
+import { clearIconCache } from './shell/icons.js';
 import { Scope } from './shell/scope.js';
 import { createSurface } from './shell/surface.js';
 import { attachTopBar } from './shell/topBar.js';
@@ -82,6 +83,7 @@ export default class DynamicIslandExtension extends Extension {
 
     _start() {
         const scope = this._scope;
+        scope.defer(clearIconCache);
         const settings = this.getSettings();
         const clock = createScheduler();
         const initialState = this._carriedState ?? createInitialState();
@@ -126,7 +128,6 @@ export default class DynamicIslandExtension extends Extension {
             dispatch,
             getState,
             getFace,
-            getLayout,
             now: clock.now,
         });
 

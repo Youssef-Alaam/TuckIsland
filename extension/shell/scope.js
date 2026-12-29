@@ -41,11 +41,14 @@ export class Scope {
         });
     }
 
-    override(target, key, replacement) {
+    override(target, key, wrap) {
         const hasOwn = Object.prototype.hasOwnProperty.call(target, key);
         const original = target[key];
-        target[key] = replacement(original);
+        const replacement = wrap(original);
+        target[key] = replacement;
         return this.defer(() => {
+            if (target[key] !== replacement)
+                return;
             if (hasOwn)
                 target[key] = original;
             else

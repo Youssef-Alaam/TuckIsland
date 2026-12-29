@@ -1,6 +1,7 @@
 import { attachBluetooth } from './bluetooth.js';
 import { attachControl } from './control.js';
 import { attachMpris } from './mpris.js';
+import { attachNotifications } from './notifications.js';
 import { attachOsd } from './osd.js';
 import { attachPower } from './power.js';
 import { attachTimer } from './timer.js';
@@ -16,7 +17,6 @@ export function createDesk({
     dispatch,
     getState,
     getFace,
-    getLayout,
     now,
 }) {
     return emitSignal => {
@@ -35,8 +35,11 @@ export function createDesk({
             ? emitSignal(event.signal)
             : dispatch(event);
 
+        const isExpanded = () => Boolean(getState().open || getState().drag || getState().menuOpen);
         const timer = attach('timer', () =>
-            attachTimer({ scope, settings, extension, dispatch: dispatchFromTimer, now }));
+            attachTimer({ scope, settings, extension, host, dispatch: dispatchFromTimer, now }));
+        const notifications = attach('notifications', () =>
+            attachNotifications({ scope, settings, host, emitSignal, isExpanded }));
         const media = attach('media', () => attachMpris({ scope, settings, emitSignal, now }));
         for (const source of [apps, utility, clipboard])
             source.attach(emitSignal);
@@ -46,14 +49,14 @@ export function createDesk({
             host,
             emitSignal,
             getFace,
-            isExpanded: () => Boolean(getState().open || getState().drag || getState().menuOpen),
+            isExpanded,
         }));
         attach('power', () => attachPower({ scope, settings, emitSignal }));
         attach('bluetooth', () => attachBluetooth({ scope, settings, emitSignal }));
-        attach('control', () => attachControl({ scope, apps, dispatch, getState, getFace, getLayout }));
+        attach('control', () => attachControl({ scope, apps, dispatch, getState, getFace, now }));
 
         const calendar = { perform: () => host.toggleCalendar() };
-        const receivers = { timer, media, calendar };
+        const receivers = { timer, media, calendar, notifications };
 
         return {
             perform: command => receivers[command.to]?.perform(command),

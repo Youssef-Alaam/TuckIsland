@@ -34,6 +34,10 @@
       <default>true</default>
       <summary>Show active MPRIS media in the island</summary>
     </key>
+    <key name="enable-notifications" type="b">
+      <default>true</default>
+      <summary>Expand the island when desktop notifications arrive</summary>
+    </key>
     <key name="enable-osd" type="b">
       <default>true</default>
       <summary>Route volume, microphone, and brightness OSD through the island</summary>

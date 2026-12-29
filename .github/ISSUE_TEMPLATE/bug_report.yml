@@ -1,0 +1,55 @@
+name: Bug report
+description: Report a problem you can reproduce in Dynamic Island.
+body:
+  - type: textarea
+    id: behavior
+    attributes:
+      label: What happened?
+      description: Describe what you saw and what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Start with the page or activity. Include the gestures or keys you used and how often the problem occurs.
+    validations:
+      required: true
+  - type: input
+    id: fedora
+    attributes:
+      label: Fedora version
+      description: Run `cat /etc/fedora-release`.
+    validations:
+      required: true
+  - type: input
+    id: shell
+    attributes:
+      label: GNOME Shell version
+      description: Run `gnome-shell --version`.
+    validations:
+      required: true
+  - type: input
+    id: display
+    attributes:
+      label: Session and display scaling
+      description: Check `echo "$XDG_SESSION_TYPE"` and the scale of each monitor in Settings.
+      placeholder: Wayland, primary at 125%, second monitor at 100%
+    validations:
+      required: true
+  - type: textarea
+    id: extensions
+    attributes:
+      label: Blur my Shell and other extensions
+      description: Is Blur my Shell enabled? Include other relevant entries from `gnome-extensions list --enabled` and the state of Minimal top bar.
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant journal or verification output
+      description: |
+        After reproducing the bug, check `journalctl --user -b _COMM=gnome-shell --since "5 minutes ago" --no-pager`.
+        For a failed check, include the failing step from `bash scripts/verify.sh --skip-screenshots` or the full run.
+        Paste only relevant lines. Remove usernames, paths, notification text, and other private data.
+      render: text

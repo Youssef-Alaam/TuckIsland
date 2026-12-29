@@ -158,6 +158,13 @@ export function createControlSuites(kit) {
         await Scripting.sleep(100);
         check(tag() === 'home' && !state().passing &&
             Main.osdWindowManager._osdWindows.every(window => !window.visible), 'a level OSD covered its own slider');
+        const settings = Main.extensionManager.lookup('dynamic-island@fedora.local').stateObj.getSettings();
+        settings.set_boolean('enable-osd', false);
+        Main.osdWindowManager.showAll(Gio.ThemedIcon.new('audio-volume-high-symbolic'), null, 0.5, 1);
+        await Scripting.sleep(150);
+        check(Main.osdWindowManager._osdWindows[Main.layoutManager.primaryIndex].visible,
+            'turning off island OSD suppressed the native slider feedback');
+        settings.reset('enable-osd');
         await leaveCard();
     }
 
@@ -446,10 +453,10 @@ export function createControlSuites(kit) {
         await hoverPage(input, 'notifications');
         await shoot('24-notifications-empty', 'notifications', cardCrop());
         await leaveCard();
+        await hoverPage(input, 'media');
         const { notifications, activated } = postNotifications(NOTES);
         postNotifications([{ title: 'Fleeting', body: 'Not kept', isTransient: true }]);
         const unread = () => notifications.filter(notification => !notification.acknowledged).length;
-        await hoverPage(input, 'media');
         const waiting = unread();
         touch({ tag: 'swipe', step: 1 });
         await Scripting.sleep(250);
@@ -466,8 +473,7 @@ export function createControlSuites(kit) {
         check(titles().join() === NOTES.map(({ title }) => title).reverse().join(), `order: ${titles()}`);
         const bodies = allByClass('di-note').map(card => card.accessible_name).join();
         check(!/[<>]|&amp;|\n/u.test(bodies), `bodies kept markup: ${bodies}`);
-        const reported = JSON.stringify(controller().getState()) + JSON.stringify(controller().getFace()) +
-            await runCli('state');
+        const reported = await runCli('state');
         check(!NOTES.some(({ title }) => reported.includes(title)), 'a notification reached the reported state');
 
         const list = mappedByClass('di-notes-list');

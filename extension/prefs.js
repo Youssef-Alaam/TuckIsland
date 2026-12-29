@@ -25,10 +25,11 @@ const WIDGET_NAMES = Object.freeze({
 
 const ACTIVITIES = Object.freeze([
     ['enable-media', 'Media controls'],
+    ['enable-notifications', 'Notification popups', 'Expand the island when desktop notifications arrive'],
     ['enable-osd', 'Volume and brightness HUD'],
     ['enable-power', 'Power status'],
     ['enable-bluetooth', 'Bluetooth devices'],
-    ['minimal-top-bar', 'Minimal top bar', 'Show only the workspace switcher and the island'],
+    ['minimal-top-bar', 'Minimal top bar', 'Also hides screen recording and screen sharing indicators'],
 ]);
 
 function appRow(info, id) {
@@ -124,7 +125,7 @@ function buildUtility(settings, watch) {
     const group = new Adw.PreferencesGroup();
     const row = new Adw.ComboRow({
         title: 'Utility slot',
-        subtitle: 'Shown to the right of Now Playing',
+        subtitle: 'Shown between Notifications and Settings',
         model: Gtk.StringList.new(WIDGETS.map(widget => WIDGET_NAMES[widget])),
     });
     group.add(row);

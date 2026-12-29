@@ -6,7 +6,7 @@ DynamicIsland runs in GNOME Shell 49 on Fedora 43. The extension composes a pure
 
 1. Desktop adapters submit `sense` events. The Shell surface submits `touch` events. Each event carries a timestamp in milliseconds.
 2. The conductor serializes events in a bounded mailbox. It passes each event to `step(state, event)` in [island.js](../extension/core/island.js).
-3. The reducer settles deadlines, applies the event and returns the next state, face, commands and earliest wake. It stores plain data, including desktop IDs. Notification text and system actions never enter it. Actors and application objects stay in the Shell process.
+3. The reducer settles deadlines, applies the event and returns the next state, face, commands and earliest wake. It stores plain data, including desktop IDs. Notification text stays in memory for the notice pill and face and never enters settings or D-Bus; system actions never enter the reducer. Actors and application objects stay in the Shell process.
 4. The conductor renders before executing commands. This releases the card grab before a calendar command opens GNOME’s menu. Reentrant events wait in the mailbox.
 5. The scheduler keeps at most one pending wake. Disabling the extension stops the conductor, detaches desktop sources and disposes the surface in reverse registration order. Locking carries the countdown across the session change.
 
@@ -16,7 +16,7 @@ The carousel order lives in [tokens.js](../extension/core/tokens.js). The reduce
 
 Leaving starts a 380 ms grace period. Reentry cancels it. Dragging any slider suspends closure until release. Escape, panel menus, Overview and drag completion suppress reopening while the pointer remains inside. A partial modal grab is popped immediately. Only pinned cards take a modal grab. Both kinds of card block notification banners while open.
 
-Passing feedback has a finite dwell. Readable items pause on hover and can wait in a bounded queue. No passing item covers an open page. A completed timer closes any page first, including a pinned one, so the keyboard grab never returns by itself. It emits one completion command and one persistence update. The timer adapter posts a critical notification. A hidden countdown retains its absolute deadline. Only a visible running countdown or an expanded playing track needs a one-second refresh. Home's upper floor and Notifications wake once per minute while open, and Calendar wakes at midnight. Idle and paused media have no periodic work. Playing compact media holds only the wave's audio subscription described below.
+Passing feedback has a finite dwell. Readable items pause on hover and can wait in a bounded queue. No passing item covers an open page. A completed timer closes any page first, including a pinned one, so the keyboard grab never returns by itself. It emits one completion command and one persistence update. The timer adapter posts a critical notification when the island is hidden or locked. A hidden countdown retains its absolute deadline. Only a visible running countdown or an expanded playing track needs a one-second refresh. Home's upper floor and Notifications wake once per minute while open, and Calendar wakes at midnight. Idle and paused media have no periodic work. Playing compact media holds only the wave's audio subscription described below.
 
 ## Shell integration
 
@@ -76,15 +76,17 @@ St parses a quoted font name only at the start of `font-family` and drops the wh
 
 The Notifications page marks entries as read 600 ms after it opens, so GNOME does not show them again as banners when the card closes. Bodies are reduced to one plain line. Opening an entry closes the island first, then activates the notification.
 
-[remote.js](../extension/core/remote.js) lists the signals and gestures that D-Bus callers may send. Lock, Sleep, Power off, Screenshot and System settings have no gesture. Only [home.js](../extension/shell/home.js) calls them, and the unslop gate rejects other callers. `GetState` reports the reducer state and the face, so it cannot contain notification text.
+When `enable-notifications` is on and the island is visible, unlocked, and collapsed, `attachNotifications` in [notifications.js](../extension/sources/notifications.js) intercepts `Main.messageTray._showNotification` for non-critical desktop notifications so the island expands into the `notice` pill (`344 × 72`) without a duplicate GNOME banner underneath, pauses dwell while hovered, activates the source app on click, and shrinks back smoothly on dismiss or expiry. Critical notifications, fullscreen, lock screen, and open cards fall through to GNOME’s stock tray.
 
-While an open card shows a volume or brightness slider, [osd.js](../extension/sources/osd.js) drops the matching on-screen level on the primary monitor.
+[remote.js](../extension/core/remote.js) lists the signals and gestures that D-Bus callers may send. Lock, Sleep, Power off, Screenshot and System settings have no gesture. Only [home.js](../extension/shell/home.js) calls them, and the unslop gate rejects other callers. `GetState` returns an explicit non-sensitive allowlist so saved tasks, clipboard text, media titles, artwork paths, and notification bodies are never exposed on the session bus.
+
+While `enable-osd` is on and an open card shows a volume or brightness slider, [osd.js](../extension/sources/osd.js) drops the matching on-screen level on the primary monitor.
 
 ## Utility slot
 
 [utility.js](../extension/sources/utility.js) owns `utility-widget` and `todo-items`. [todos.js](../extension/core/todos.js) parses the JSON array defensively, and edits it immutably. Settings changes return to the reducer as signals, so the island and Preferences stay in step.
 
-[clipboard.js](../extension/sources/clipboard.js) listens to the selection’s `owner-changed` signal while the clipboard widget is chosen. Texts stay inside that adapter. The reducer, its faces and the D-Bus state carry only numeric entry IDs, and the card asks the adapter for a shortened preview.
+[clipboard.js](../extension/sources/clipboard.js) listens to subsequent `owner-changed` signals while the clipboard widget is chosen without recapturing pre-existing clipboard text on attach or unlock. Texts stay inside that adapter. The reducer, its faces and the D-Bus state carry only numeric entry IDs, and the card asks the adapter for a shortened preview.
 
 ## Verification
 

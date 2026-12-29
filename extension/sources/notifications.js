@@ -1,13 +1,98 @@
 import GLib from 'gi://GLib';
 
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
+import * as MessageTray from 'resource:///org/gnome/shell/ui/messageTray.js';
 
 import { newestFirst, plainBody } from '../core/feed.js';
 import { clampText } from '../core/format.js';
+import { Scope } from '../shell/scope.js';
 import { createLive } from './live.js';
 
 const MAX_TITLE = 120;
 const US_PER_MS = GLib.TIME_SPAN_MILLISECOND;
+const ENABLED_KEY = 'enable-notifications';
+
+function preview(notification) {
+    const app = clampText(notification.source.title, MAX_TITLE);
+    return {
+        app,
+        icon: notification.source.icon ?? notification.gicon,
+        title: clampText(notification.title, MAX_TITLE) || app,
+        body: plainBody(notification.body, notification.useBodyMarkup),
+    };
+}
+
+export function attachNotifications({ scope, settings, host, emitSignal, isExpanded }) {
+    const tray = Main.messageTray;
+    if (typeof tray?._showNotification !== 'function' || !Array.isArray(tray._notificationQueue))
+        return { detach() {} };
+
+    const local = new Scope();
+    const previews = new Map();
+    let active = true;
+    const release = id => {
+        const entry = previews.get(id);
+        if (!entry)
+            return;
+        previews.delete(id);
+        entry.disconnect();
+        if (entry.notification.isTransient)
+            entry.notification.destroy(MessageTray.NotificationDestroyedReason.EXPIRED);
+    };
+    const perform = ({ action, id }) => {
+        try {
+            if (action === 'activate')
+                previews.get(id)?.notification.activate();
+        } finally {
+            release(id);
+        }
+    };
+    const detach = scope.defer(() => {
+        active = false;
+        for (const id of previews.keys())
+            release(id);
+        local.dispose();
+    });
+    local.connect(settings, `changed::${ENABLED_KEY}`, () => {
+        if (!settings.get_boolean(ENABLED_KEY)) {
+            for (const id of previews.keys())
+                emitSignal({ tag: 'retract', id });
+        }
+    });
+    local.override(tray, '_showNotification', original => function (...args) {
+        const next = tray._notificationQueue?.[0];
+        if (!active || !next || !settings.get_boolean(ENABLED_KEY) || host.isHidden() ||
+            Main.sessionMode.isLocked || isExpanded() || next.urgency === MessageTray.Urgency.CRITICAL)
+            return original.apply(this, args);
+
+        const content = preview(next);
+        let entry = Array.from(previews.values()).find(item => item.notification === next);
+        if (!entry) {
+            const id = Symbol('notice');
+            const disconnect = local.connect(next, 'destroy', () => {
+                previews.delete(id);
+                disconnect();
+                emitSignal({ tag: 'retract', id });
+            });
+            entry = { id, notification: next, disconnect };
+            previews.set(id, entry);
+        }
+        tray._notificationQueue.shift();
+        tray.emit('queue-changed');
+        next.acknowledged = true;
+        if (previews.has(entry.id)) {
+            emitSignal({ tag: 'notice', id: entry.id, ...content });
+            next.playSound?.();
+        }
+        if (tray._notificationQueue.length && typeof tray._updateState === 'function') {
+            local.timeout(GLib, GLib.PRIORITY_DEFAULT_IDLE, 0, () => {
+                tray._updateState();
+                return GLib.SOURCE_REMOVE;
+            });
+        }
+    });
+    return { perform, detach };
+}
 
 export function createNotifications() {
     let lastId = 0;
@@ -82,10 +167,7 @@ export function createNotifications() {
             items: items.map(({ notification, at }) => ({
                 id: idOf(notification),
                 at,
-                app: clampText(notification.source.title, MAX_TITLE),
-                icon: notification.source.icon ?? notification.gicon,
-                title: clampText(notification.title, MAX_TITLE),
-                body: plainBody(notification.body, notification.useBodyMarkup),
+                ...preview(notification),
             })),
         };
     };

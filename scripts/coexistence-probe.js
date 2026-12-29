@@ -470,6 +470,9 @@ async function checkFullscreen(press) {
         check(sleeping === controller().getFace(), 'fullscreen countdown repainted before deadline');
         await settle(1200);
         check(critical === 1 && !controller().getState().countdown, 'fullscreen timer completion');
+        check(Main.messageTray._banner?.mapped && Main.messageTray._notification?.source === source &&
+            Main.messageTray._notification.urgency === MessageTray.Urgency.CRITICAL,
+            'fullscreen timer did not reach the native critical banner');
         source.disconnect(watch);
         source.destroy();
         touch({ tag: 'timer', action: 'start', minutes: 25 });

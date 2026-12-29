@@ -1,0 +1,30 @@
+name: Fedora checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  fedora-ci:
+    runs-on: ubuntu-latest
+    container: fedora:43
+    steps:
+      - name: Install Fedora dependencies
+        run: dnf install -y --setopt=install_weak_deps=False bash git-core nodejs gjs glib2 zip unzip
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check for comments
+        run: node scripts/check-no-comments.mjs
+      - name: Check visual and motion rules
+        run: node scripts/check-unslop.mjs
+      - name: Check syntax and run tests in Node and GJS
+        run: node scripts/run-tests.mjs
+      - name: Compile GSettings schemas
+        run: |
+          glib-compile-schemas --strict --targetdir="$RUNNER_TEMP" extension/schemas
+          test -s "$RUNNER_TEMP/gschemas.compiled"

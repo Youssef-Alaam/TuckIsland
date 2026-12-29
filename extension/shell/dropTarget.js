@@ -10,19 +10,19 @@ export function attachDropTarget({ root, background, apps, web, emit, scope, ins
     let restore = null;
     let disconnectEnd = null;
     let origin = null;
-    const grid = () => Main.overview._overview.controls.appDisplay;
+    const grid = () => Main.overview._overview?.controls?.appDisplay;
     const locate = id => {
         const view = grid();
-        const icon = view._items.get(id);
-        const [page, position] = icon ? view._grid.getItemPosition(icon) : [-1, -1];
+        const icon = view?._items?.get?.(id);
+        const [page, position] = (icon && view._grid?.getItemPosition?.(icon)) ?? [-1, -1];
         return position < 0 ? null : { id, page, position };
     };
     const rearrange = () => {
         const view = grid();
-        view._redisplay();
-        const icon = origin && view._items.get(origin.id);
-        if (icon && view._pageManager.getAppPosition(origin.id)[0] === -1)
-            view._moveItem(icon, origin.page, origin.position);
+        view?._redisplay?.();
+        const icon = origin && view?._items?.get?.(origin.id);
+        if (icon && view._pageManager?.getAppPosition?.(origin.id)?.[0] === -1)
+            view._moveItem?.(icon, origin.page, origin.position);
     };
     const inspect = source => {
         if (!(source instanceof AppDisplay.AppIcon))
@@ -104,8 +104,9 @@ export function attachDropTarget({ root, background, apps, web, emit, scope, ins
             const item = monitoring ? inspect(source) : null;
             if (!item)
                 return false;
-            if (grid().mapped && grid()._savePages) {
-                restore = scope.override(grid(), '_savePages', () => () => {
+            const view = grid();
+            if (view?.mapped && typeof view._savePages === 'function' && typeof view._redisplay === 'function') {
+                restore = scope.override(view, '_savePages', () => () => {
                     restore();
                     rearrange();
                 });

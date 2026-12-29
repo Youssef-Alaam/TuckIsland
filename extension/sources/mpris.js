@@ -122,17 +122,17 @@ async function downloadArt(session, url, file, cancellable) {
     }
 }
 
-async function listCachedArt(directory) {
+async function listCachedArt(directory, cancellable) {
     const enumerator = await finishAsync(
         done => directory.enumerate_children_async(
             ART_LISTING_ATTRIBUTES, Gio.FileQueryInfoFlags.NOFOLLOW_SYMLINKS,
-            GLib.PRIORITY_LOW, null, done),
+            GLib.PRIORITY_LOW, cancellable, done),
         result => directory.enumerate_children_finish(result));
     const entries = [];
     try {
         for (;;) {
             const batch = await finishAsync(
-                done => enumerator.next_files_async(ART_LISTING_BATCH, GLib.PRIORITY_LOW, null, done),
+                done => enumerator.next_files_async(ART_LISTING_BATCH, GLib.PRIORITY_LOW, cancellable, done),
                 result => enumerator.next_files_finish(result));
             if (batch.length === 0)
                 return entries;
@@ -151,20 +151,23 @@ async function listCachedArt(directory) {
     }
 }
 
-async function pruneCachedArt(newest) {
+async function pruneCachedArt(newest, cancellable) {
     try {
         const directory = newest.get_parent();
-        const older = (await listCachedArt(directory))
+        const older = (await listCachedArt(directory, cancellable))
             .filter(({ name }) => name !== newest.get_basename())
             .sort((left, right) => right.modifiedUs - left.modifiedUs);
+        if (cancellable.is_cancelled())
+            return;
         await Promise.allSettled(older.slice(MAX_CACHED_ART - 1).map(({ name }) => {
             const file = directory.get_child(name);
             return finishAsync(
-                done => file.delete_async(GLib.PRIORITY_LOW, null, done),
+                done => file.delete_async(GLib.PRIORITY_LOW, cancellable, done),
                 result => file.delete_finish(result));
         }));
     } catch (error) {
-        console.debug(`Dynamic Island: could not prune artwork: ${error.message}`);
+        if (!cancellable.is_cancelled())
+            console.debug(`Dynamic Island: could not prune artwork: ${error.message}`);
     }
 }
 
@@ -178,7 +181,7 @@ function markArtUsed(file) {
     }
 }
 
-function createArtCache(onCached) {
+function createArtCache(onCached, cancellable) {
     const directory = GLib.build_filenamev([GLib.get_user_cache_dir(), 'dynamic-island', 'art']);
     let session = null;
     let current = null;
@@ -206,9 +209,9 @@ function createArtCache(onCached) {
         try {
             session ??= new Soup.Session({ timeout: ART_TIMEOUT_SECONDS });
             await downloadArt(session, request.url, file, request.cancellable);
-            pruneCachedArt(file);
-            if (request !== current)
+            if (request !== current || cancellable.is_cancelled())
                 return;
+            pruneCachedArt(file, cancellable);
             request.uri = file.get_uri();
             onCached();
         } catch (error) {
@@ -344,7 +347,7 @@ function watchPlayers({ emitMedia, now }) {
             art.cancel();
         emitMedia(player === null ? null : toMedia(player, art.resolve(player.track.artUrl)));
     };
-    const art = createArtCache(publish);
+    const art = createArtCache(publish, cancellable);
 
     const refresh = async player => {
         const request = ++player.latestRequest;

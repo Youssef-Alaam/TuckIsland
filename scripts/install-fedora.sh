@@ -35,12 +35,18 @@ DISABLED_RAW="$(gsettings get org.gnome.shell disabled-extensions)"
 NEXT_ENABLED="$(updated_extensions "$ENABLED_RAW" enable)"
 NEXT_DISABLED="$(updated_extensions "$DISABLED_RAW" unblock)"
 
-glib-compile-schemas "$ROOT/extension/schemas"
-
 mkdir -p "$(dirname "$DEST")"
-rm -rf "$DEST"
-mkdir -p "$DEST"
-cp -a "$ROOT/extension/." "$DEST/"
+STAGE="$(mktemp -d "$(dirname "$DEST")/.$UUID.XXXXXXXX")"
+trap 'rm -rf -- "$STAGE"' EXIT
+cp -a "$ROOT/extension/." "$STAGE/"
+chmod -R u+rwX "$STAGE"
+glib-compile-schemas --strict "$STAGE/schemas"
+
+if [[ -e "$DEST" || -L "$DEST" ]]; then
+  mv --exchange --no-copy -T -- "$STAGE" "$DEST"
+else
+  mv --no-copy -T -- "$STAGE" "$DEST"
+fi
 
 save_setting disable-user-extensions false
 save_setting disabled-extensions "$NEXT_DISABLED"

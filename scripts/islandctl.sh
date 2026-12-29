@@ -8,6 +8,7 @@ IFACE="org.dynamicisland.Control"
 usage() {
   echo "Usage: islandctl.sh state | hover enter|leave | open PAGE | go PAGE | swipe left|right | floor time|actions | skip SECONDS | pin add|remove|move ID [INDEX] | drag [ID] | timer start <min> | timer stop | signal <json> | gesture <json> | reset" >&2
   echo "PAGE is calendar, apps, home, media, notifications, utility or settings" >&2
+  echo "state reports the current face, activity flags, timer and counts without private content" >&2
 }
 
 PAGE_NAMES='^(calendar|apps|home|media|notifications|utility|settings)$'

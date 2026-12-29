@@ -19,7 +19,7 @@ import { computeLayout, withinRect } from '../extension/core/geometry.js';
 import { glyphFor } from '../extension/core/glyphs.js';
 import { createInitialState, step } from '../extension/core/island.js';
 import { editPins, inspectPin, normalizePins } from '../extension/core/pins.js';
-import { acceptsGesture, acceptsSignal } from '../extension/core/remote.js';
+import { acceptsGesture, acceptsSignal, publicState } from '../extension/core/remote.js';
 import { createScrollAxis, verticalOwner } from '../extension/core/scrollAxis.js';
 import { createSpectrum } from '../extension/core/spectrum.js';
 import { sampleSpring } from '../extension/core/spring.js';
@@ -445,6 +445,28 @@ test('GNOME icon names map to island glyphs and app icons pass through', () => {
         ['chevron-right', 'media-prev', 'media-play']);
 });
 
+test('public state exposes counts and playback while private text stays in the island', () => {
+    const d = island().sense(mediaSignal({ title: 'private track', artUrl: 'https://private.art' }))
+        .sense(runningSignal(START + 3000))
+        .sense({ tag: 'todos', items: [{ text: 'private task' }] })
+        .sense({ tag: 'clips', ids: ['private clip'] })
+        .sense({ tag: 'pins', ids: ['private.desktop'] })
+        .sense(notice('private title', { body: 'private body' })).sense(notice('private queue'));
+    const read = () => publicState(d.state, d.face, d.at);
+    equal(read(), {
+        face: 'notice', open: null, floor: 0, pinned: false, hovered: false, fullscreen: false,
+        overview: false, menuOpen: false, media: { playing: true },
+        countdown: { tag: 'running', remainingMs: 3000 },
+        pinnedCount: 1, todoCount: 1, clipCount: 1, utility: 'timer', queueLength: 1,
+    });
+    d.sense({ tag: 'utility', widget: 'todo' }).touch({ tag: 'open', kind: 'utility' });
+    equal(d.face.items[0].text, 'private task');
+    ok(!JSON.stringify(read()).includes('private'), 'private utility data leaked');
+    d.touch({ tag: 'go', page: 'media' });
+    equal(d.face.media.title, 'private track');
+    ok(!JSON.stringify(read()).includes('private'), 'private media data leaked');
+});
+
 test('the session bus cannot reach system actions or spoof owned state', () => {
     for (const tag of ['powerOff', 'suspend', 'lock', 'screenshot', 'openSettings', 'reboot', 'logout',
         'environment', 'drag', 'demote', 'hold', undefined])
@@ -578,6 +600,32 @@ test('a repeated notice replaces itself and retract removes it everywhere', () =
     driver.sense(notice('b')).sense({ tag: 'retract', id: 'b' });
     equal(driver.state.queue, []);
     equal(driver.sense({ tag: 'retract', id: 'a' }).face.tag, 'idle');
+});
+
+test('only a local click on the current notice activates it and restores compact media', () => {
+    const d = island().sense(mediaSignal()).sense(notice('first')).sense(notice('second'));
+    const click = { tag: 'activate-notice', id: 'first' };
+    equal(acceptsGesture(click), false);
+    d.touch({ tag: 'dismiss' });
+    equal([d.face.id, d.commands], ['second', [{ to: 'notifications', action: 'release', id: 'first' }]]);
+    d.touch(click);
+    equal([d.face.id, d.commands], ['second', []]);
+    d.touch({ tag: 'enter' }).touch({ ...click, id: 'second' });
+    equal([d.face.tag, d.commands], ['compact-media', [{ to: 'notifications', action: 'activate', id: 'second' }]]);
+    equal(d.wakeAfter(500).face.tag, 'compact-media');
+});
+
+test('expired, retracted and evicted notices release their previews once', () => {
+    const d = island().sense(notice('a')).sense(notice('b')).sense(notice('c')).sense(notice('d'));
+    const release = id => [{ to: 'notifications', action: 'release', id }];
+    equal(d.sense(notice('e')).commands, release('b'));
+    equal(d.wakeAfter(4800).commands, release('a'));
+    equal(d.face.id, 'c');
+    equal(d.sense({ tag: 'retract', id: 'd' }).commands, release('d'));
+    equal(d.sense({ tag: 'retract', id: 'c' }).commands, release('c'));
+    equal(d.face.id, 'e');
+    d.touch({ tag: 'enter' }).sense({ tag: 'retract', id: 'e' });
+    equal([d.face.tag, d.wakeAt, d.commands], ['idle', null, release('e')]);
 });
 
 test('hover holds a notice and leaving restores its remaining dwell', () => {
@@ -1236,6 +1284,19 @@ test('narrow panels constrain both edges symmetrically', () => {
             { monitorX: 0, monitorY: 0, monitorWidth: 400, leftEdge, rightEdge });
         equal([layout.width, layout.x], [104, 148]);
     }
+});
+
+test('disposing a scope restores only its own method overrides', () => {
+    const target = Object.create({ inherited: () => 'base' });
+    target.own = () => 'original';
+    const scope = new Scope();
+    const wrap = original => () => `wrapped ${original()}`;
+    scope.override(target, 'inherited', wrap);
+    scope.override(target, 'own', wrap);
+    equal([target.own(), target.inherited()], ['wrapped original', 'wrapped base']);
+    target.own = () => 'later extension';
+    scope.dispose();
+    equal([target.own(), target.inherited(), Object.hasOwn(target, 'inherited')], ['later extension', 'base', false]);
 });
 
 test('scope frees an entry as soon as it is released early', () => {

@@ -35,8 +35,12 @@
     icon-size: 18px;
 }
 
-.di-drop-icon {
+.di-drop-icon, .di-notice-icon {
     icon-size: 28px;
+}
+
+.di-feedback .di-icon-button {
+    color: #98989D;
 }
 
 .di-art-compact .di-art-fallback {

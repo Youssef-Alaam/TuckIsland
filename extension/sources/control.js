@@ -1,6 +1,6 @@
 import Gio from 'gi://Gio';
 
-import { acceptsGesture, acceptsSignal } from '../core/remote.js';
+import { acceptsGesture, acceptsSignal, publicState } from '../core/remote.js';
 
 const BUS_NAME = 'org.dynamicisland.Control';
 const OBJECT_PATH = '/org/dynamicisland/Control';
@@ -50,14 +50,10 @@ function parseObject(payload) {
     }
 }
 
-export function attachControl({ scope, apps, dispatch, getState, getFace, getLayout }) {
+export function attachControl({ scope, apps, dispatch, getState, getFace, now }) {
     const implementation = {
         GetState() {
-            return JSON.stringify({
-                state: getState(),
-                face: getFace(),
-                layout: getLayout(),
-            });
+            return JSON.stringify(publicState(getState(), getFace(), now()));
         },
         EmitSignal(payload) {
             const signal = parseObject(payload);

@@ -22,8 +22,9 @@ export function createClipboard(settings, scope) {
     const capture = () => {
         if (clipboard.get_mimetypes(TYPE).includes(SECRET_HINT))
             return;
+        const listener = stopListening;
         clipboard.get_text(TYPE, (_clipboard, text) => {
-            if (stopListening)
+            if (stopListening === listener)
                 publish(rememberClip(clips, text));
         });
     };
@@ -37,7 +38,6 @@ export function createClipboard(settings, scope) {
                     if (type === Meta.SelectionType.SELECTION_CLIPBOARD)
                         capture();
                 });
-            capture();
         } else {
             stopListening();
             stopListening = null;

@@ -1,0 +1,36 @@
+name: Feature request
+description: Suggest a change to how Dynamic Island works.
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do?
+      description: Give a concrete example. Include the steps to reproduce the current behavior if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What should change?
+      description: Describe the interaction you want, where it belongs, and what you expect to see.
+    validations:
+      required: true
+  - type: textarea
+    id: environment
+    attributes:
+      label: Desktop setup
+      description: If the request depends on your setup, include the Fedora and GNOME Shell versions, session type, and display scaling.
+      placeholder: Fedora 43, GNOME Shell 49, Wayland, 150% scaling
+  - type: input
+    id: extensions
+    attributes:
+      label: Blur my Shell and other extensions
+      description: Which enabled extensions or settings affect this interaction?
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Relevant journal or verification output
+      description: |
+        If it helps explain the request, include a short excerpt from `journalctl --user -b _COMM=gnome-shell` or `bash scripts/verify.sh`.
+        Remove usernames, paths, notification text, and other private data.
+      render: text

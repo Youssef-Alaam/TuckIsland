@@ -197,13 +197,18 @@ export function createFeedback(emit) {
     const update = face => {
         const level = face.tag === 'level';
         const elapsed = face.tag === 'elapsed';
-        setIcon(icon, face.icon, elapsed ? 'timer' : 'bell');
+        const notice = face.tag === 'notice';
+        icon.style_class = notice ? 'di-notice-icon' : 'di-icon';
+        if (notice && face.icon instanceof Gio.Icon)
+            icon.gicon = face.icon;
+        else
+            setIcon(icon, face.icon, elapsed ? 'timer' : 'bell');
         setTone(icon, elapsed ? 'warning' : face.tone);
         setTone(figure, face.tone);
         track.visible = level;
         text.visible = !level;
         figure.visible = level || Boolean(face.figure);
-        dismiss.visible = elapsed || face.tag === 'notice';
+        dismiss.visible = elapsed || notice;
         setText(title, clampText(face.title || face.label, MAX_TEXT));
         setText(detail, clampText(face.body || face.detail, MAX_TEXT));
         detail.visible = Boolean(detail.text);

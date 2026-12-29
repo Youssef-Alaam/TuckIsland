@@ -140,7 +140,7 @@ function promoteQueue(state, at) {
     return present({ ...state, queue: state.queue.filter(waiting => waiting !== next) }, next, at);
 }
 
-function countdownRemaining(countdown, at) {
+export function countdownRemaining(countdown, at) {
     if (countdown === null)
         return 0;
     return countdown.tag === 'running'
@@ -253,9 +253,11 @@ function senseMedia(state, media, at) {
 function retract(state, id) {
     const matches = passing => passing !== null && passing.item.id === id &&
         (passing.kind === 'notice' || passing.kind === 'status');
+    const removed = matches(state.passing);
     return {
         ...state,
-        passing: matches(state.passing) ? null : state.passing,
+        passing: removed ? null : state.passing,
+        suppressed: removed ? state.hovered : state.suppressed,
         queue: state.queue.filter(waiting => !matches(waiting)),
     };
 }
@@ -479,6 +481,13 @@ function touch(state, gesture, at) {
         return still(state.hovered ? { ...state, pinned: false } : closeCard(state));
     case 'close':
         return still(closeCard(state));
+    case 'activate-notice':
+        if (state.passing?.kind !== 'notice' || state.passing.item.id !== gesture.id)
+            return still(state);
+        return {
+            state: closeCard(state),
+            commands: [{ to: 'notifications', action: 'activate', id: gesture.id }],
+        };
     case 'dismiss':
         return still(state.passing ? { ...state, held: false, passing: null, suppressed: state.hovered }
             : closeCard(state));
@@ -644,6 +653,20 @@ function applyEvent(state, event) {
     return still(state);
 }
 
+function releaseNotices(previous, next, commands) {
+    if (previous.passing?.kind !== 'notice' && !previous.queue.length)
+        return;
+    for (const entry of [previous.passing, ...previous.queue]) {
+        if (entry?.kind !== 'notice')
+            continue;
+        const { id } = entry.item;
+        const matches = item => item?.kind === 'notice' && item.item.id === id;
+        if (!matches(next.passing) && !next.queue.some(matches) &&
+            !commands.some(command => command.to === 'notifications' && command.id === id))
+            commands.push({ to: 'notifications', action: 'release', id });
+    }
+}
+
 export function step(state, event) {
     const { at } = event;
     if (event.type === 'part')
@@ -652,9 +675,7 @@ export function step(state, event) {
     const before = replacesCountdown ? still(state) : settle(state, at);
     const applied = applyEvent(before.state, event);
     const after = settle(applied.state, at);
-    return finishStep(after.state, at, [
-        ...before.commands,
-        ...applied.commands,
-        ...after.commands,
-    ]);
+    const commands = [...before.commands, ...applied.commands, ...after.commands];
+    releaseNotices(state, after.state, commands);
+    return finishStep(after.state, at, commands);
 }

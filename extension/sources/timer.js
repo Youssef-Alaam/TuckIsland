@@ -70,9 +70,11 @@ function writeCountdown(settings, countdown) {
     settings.set_int64(PAUSED_KEY, Math.round(countdown?.remainingMs ?? 0));
 }
 
-function announceCompletion() {
+function announceCompletion(host) {
     global.display.get_sound_player()
         .play_from_theme('complete', 'Focus countdown finished', null);
+    if (!host.isHidden() && !Main.sessionMode.isLocked)
+        return;
     const source = MessageTray.getSystemSource();
     source.addNotification(new MessageTray.Notification({
         source,
@@ -83,8 +85,9 @@ function announceCompletion() {
     }));
 }
 
-export function attachTimer({ scope, settings, extension, dispatch, now }) {
+export function attachTimer({ scope, settings, extension, host, dispatch, now }) {
     const local = new Scope();
+    const detach = scope.defer(() => local.dispose());
     const sendGesture = gesture => dispatch({ type: 'touch', at: now(), gesture });
 
     const toggle = new FocusToggle(sendGesture);
@@ -124,7 +127,7 @@ export function attachTimer({ scope, settings, extension, dispatch, now }) {
             }
             toggle.showCountdown(countdown);
         } else if (action === 'complete') {
-            announceCompletion();
+            announceCompletion(host);
         }
     };
 
@@ -132,5 +135,5 @@ export function attachTimer({ scope, settings, extension, dispatch, now }) {
     toggle.showCountdown(restored);
     dispatch({ type: 'sense', at: now(), signal: { tag: 'countdown', countdown: restored } });
 
-    return { perform, detach: scope.defer(() => local.dispose()) };
+    return { perform, detach };
 }

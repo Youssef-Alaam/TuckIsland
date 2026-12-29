@@ -125,8 +125,8 @@ export function stubSession() {
     return calls;
 }
 
-export function postNotifications(entries) {
-    const source = new MessageTray.Source({ title: 'Field Notes', iconName: 'mail-unread-symbolic' });
+export function postNotifications(entries, sourceParams = {}) {
+    const source = new MessageTray.Source({ title: 'Field Notes', iconName: 'mail-unread-symbolic', ...sourceParams });
     Main.messageTray.add(source);
     const activated = [];
     const now = GLib.DateTime.new_now_local();

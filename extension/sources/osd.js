@@ -38,13 +38,14 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded, getFa
     const accepts = (icon, level) =>
         Boolean(icon) &&
         Number.isFinite(level) &&
-        settings.get_boolean(ENABLED_KEY) &&
         !host.isHidden() &&
         !host.isCalendarOpen() &&
         !isExpanded();
 
     const releases = [
         scope.override(Main.osdWindowManager, 'show', original => function (icon, label, levels) {
+            if (!settings.get_boolean(ENABLED_KEY))
+                return original.call(this, icon, label, levels);
             const primaryIndex = Main.layoutManager.primaryIndex;
             const { [primaryIndex]: primary, ...others } = levels;
             if (primary && covered(icon)) {
@@ -59,6 +60,8 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded, getFa
             emitSignal(levelSignal(icon, label, primary.level, primary.maxLevel));
         }),
         scope.override(Main.osdWindowManager, 'showAll', original => function (icon, label, level, maxLevel) {
+            if (!settings.get_boolean(ENABLED_KEY))
+                return original.call(this, icon, label, level, maxLevel);
             const hidden = covered(icon);
             if (!hidden && !accepts(icon, level)) {
                 original.call(this, icon, label, level, maxLevel);

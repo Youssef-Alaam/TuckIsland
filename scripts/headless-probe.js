@@ -14,7 +14,7 @@ import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
 import { createControlSuites } from './control-probe.js';
 import { createDropSuite } from './drop-probe.js';
-import { stubBrightness, stubSink } from './probe-fixtures.js';
+import { postNotifications, stubBrightness, stubSink } from './probe-fixtures.js';
 import { createWaveSuite } from './wave-probe.js';
 
 const UUID = 'dynamic-island@fedora.local';
@@ -777,8 +777,8 @@ async function checkUtility(input) {
     for (const text of texts)
         await copy(text);
     check(state().clips.length === 5, `clipboard kept ${state().clips.length} entries`);
-    const exposed = JSON.stringify(controller().getState()) + JSON.stringify(controller().getFace());
-    check(!exposed.includes('Thursday'), 'clipboard text leaked into the reported state');
+    const exposed = await runCli('state');
+    check(exposed.includes('"clipCount":5') && !exposed.includes('Thursday'), 'clipboard summary leaked or missing');
     await shoot('18b-clipboard-history', 'utility', cardCrop());
     const names = () => findAll(islandRoot(), actor => hasClass(actor, 'di-list-row') && actor.mapped)
         .map(actor => actor.accessible_name);
@@ -800,6 +800,16 @@ async function checkUtility(input) {
     check(state().clips.length === 0, 'the clipboard was watched while its page was off');
     await input.move(...away);
     await reset();
+    settings.set_string('utility-widget', 'clipboard');
+    await settle(300);
+    check(!state().clips.length, 'selecting clipboard captured pre-existing text');
+    await toggleExtension(false);
+    await copy('copied while disabled');
+    await toggleExtension(true);
+    check(!state().clips.length, 're-enable recaptured the clipboard');
+    await copy('copied after enable');
+    check(state().clips.length === 1, 'clipboard did not resume on the next copy');
+    settings.reset('utility-widget');
 }
 
 async function checkElapsedOverPinned() {
@@ -894,6 +904,7 @@ async function checkTeardown(artPath) {
         'teardown: date still hidden from picking');
     check(Main.modalCount === 0, 'teardown: modal grab survived disable');
     check(!bannersBlocked(), 'teardown: banners stayed blocked');
+    check(!Object.hasOwn(Main.messageTray, '_showNotification'), 'teardown: tray override survived disable');
 
     await toggleExtension(true);
     check(controller() !== null, 'teardown: extension did not re-enable');
@@ -941,7 +952,9 @@ async function checkControl() {
     const run = runCli;
     const id = 'org.gnome.Nautilus.desktop';
     await run('pin', 'add', id);
-    check((await run('state')).includes(id), 'CLI pin missing');
+    const summary = await run('state');
+    check(summary.includes('"pinnedCount":1') && !summary.includes(id) && state().pinnedApps.includes(id),
+        'CLI should report only the number of pins');
     await run('drag', id);
     check(tag() === 'drop' && state().drag.action === 'duplicate', 'CLI drag preview');
     await run('drag');
@@ -1003,6 +1016,7 @@ async function captureActivity(input, artPath) {
     await reset();
     sense({ tag: 'countdown', countdown: { tag: 'running', endsAt: controller().now() + 900 } });
     await Scripting.sleep(1150);
+    check(!Main.messageTray._banner, 'focus timer showed a second banner over the elapsed face');
     clearMessages();
     await shoot('10-timer-elapsed', 'elapsed', { width: 640, height: 72 });
 
@@ -1014,22 +1028,83 @@ async function captureActivity(input, artPath) {
     await shoot('09b-timer-presets', 'utility', cardCrop());
     await reset();
 
-    sense({
-        tag: 'notice',
-        id: 'fixture-notice',
-        icon: 'dialog-information-symbolic',
-        title: 'Backup complete',
-        body: 'Documents copied to external drive',
-        tone: 'neutral',
-        dwellMs: 6000,
-    });
-    await settle();
+    await checkPopups(input, artPath);
+}
+
+async function checkPopups(input, artPath) {
+    const tray = Main.messageTray;
+    const settings = extensionObject().stateObj.getSettings();
+    const housing = controller().getHost().getStageContainer();
+    const sizes = [];
+    const handler = housing.connect('notify::width', () => sizes.push(housing.width));
+    const ticket = { title: 'Design review', body: 'Starts in <b>10 minutes</b>' };
+    const calendar = postNotifications([ticket], { title: 'Calendar', iconName: 'org.gnome.Calendar' });
     await shoot('11-notice', 'notice', cardCrop());
-    await input.move(960, 0);
-    check(state().held && !controller().hasWake(), 'notice scheduled a wake while held');
+    check(tray._banner === null && tray._notification === null && !tray.queueCount, 'duplicate calendar banner');
+    check(housing.width === 344 && housing.height === 72 && controller().getLayout().radius === 20 &&
+        sizes.some(width => width > 128 && width < 344), 'idle island did not spring to 344 by 72');
+    const icon = mappedByClass('di-notice-icon');
+    check(icon?.width === 28 && icon.gicon.equal(calendar.source.icon) &&
+        mappedByClass('di-title')?.text === ticket.title && mappedByClass('di-secondary')?.text === 'Starts in 10 minutes',
+        'calendar icon, title or plain preview missing');
+    await input.move(960, 36);
+    await Scripting.sleep(4900);
+    check(state().held && !controller().hasWake() && tag() === 'notice', 'hover did not pause the notice');
+    sizes.length = 0;
+    await input.click(960, 36);
+    assertActive('activated notice', 'idle');
+    check(calendar.activated.length === 1 && calendar.activated[0][0] === ticket.title && housing.width === 128 &&
+        housing.height === 28 && sizes.some(width => width > 128 && width < 344), 'activation or collapse failed');
     await input.move(...away);
 
+    const batch = postNotifications([{ title: 'One' }, { title: 'Two' }, { title: 'Three', isTransient: true }]);
+    await settle();
+    check(controller().getFace().title === 'One' && state().queue.length === 2 && !tray._banner, 'burst overlapped');
+    await input.click(...centerOf(mappedByName('Dismiss')));
+    check(!batch.activated.length && batch.source.notifications.includes(batch.notifications[0]) &&
+        controller().getFace().title === 'Two', 'dismiss activated or removed a stored notification');
+    batch.notifications[1].destroy();
+    check(controller().getFace().title === 'Three', 'externally destroyed notice stayed visible');
+    await input.click(...centerOf(mappedByName('Dismiss')));
+    check(tag() === 'idle' && batch.source.notifications.length === 1 && !tray._banner, 'transient notice survived');
+    await input.move(...away);
+    batch.source.destroy();
+
+    settings.set_string('todo-items', JSON.stringify([{ id: '1', text: 'private task' }]));
+    sense({ tag: 'media', media: mediaFixture(artPath, { title: 'private track' }) });
+    await settle();
+    assertActive('before message', 'compact-media');
+    const message = postNotifications([{ title: 'private title', body: 'private body' }]);
+    await settle();
+    check(tag() === 'notice' && !tray._banner && housing.width === 344 && housing.height === 72 &&
+        mappedByClass('di-title')?.text === 'private title' && mappedByClass('di-secondary')?.text === 'private body',
+        'compact media missed the message');
+    const reported = await runCli('state');
+    check(state().todos[0]?.text === 'private task' && state().media.title === 'private track' &&
+        reported.includes('"face":"notice"') && reported.includes('"todoCount":1') &&
+        !/private|cover\.png|Hollow Coast/.test(reported), 'GetState exposed private content or omitted counts');
+    message.notifications[0].set({ title: 'updated title', acknowledged: false });
+    await settle();
+    check(tag() === 'notice' && mappedByClass('di-title')?.text === 'updated title',
+        'replaced notification stayed silent');
+    sizes.length = 0;
+    await input.move(960, 36);
+    await input.move(...away);
+    await settle(5200);
+    assertActive('expired notice', 'compact-media');
+    check(housing.width === 160 && housing.height === 28 && sizes.some(width => width > 160 && width < 344) &&
+        message.source.notifications.includes(message.notifications[0]), 'dwell failed to restore media or preserve history');
+    housing.disconnect(handler);
+    settings.reset('todo-items');
     await reset();
+    settings.set_boolean('enable-notifications', false);
+    const stock = postNotifications([{ title: 'Native banner' }]);
+    await settle();
+    check(tag() === 'idle' && tray._banner?.mapped && tray._notification === stock.notifications[0],
+        'disabled popups did not fall through to GNOME');
+    settings.reset('enable-notifications');
+    await reset();
+    note('live popups: idle, hover, activation, queue, dismissal, destruction, transient, media dwell, privacy, native fallback');
 }
 
 async function scenario() {

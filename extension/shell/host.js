@@ -24,21 +24,21 @@ export function createHost({ scope, focus, refresh, environment }) {
     const refreshVisibility = () => {
         root.show();
         root.get_allocation_box();
-        manager._updateVisibility();
+        manager._updateVisibility?.();
     };
     const primary = manager.primaryMonitor;
     if (primary)
         root.set_position(primary.x + Math.floor(primary.width / 2), primary.y);
     root.set_size(1, 1);
     manager.addChrome(root, { trackFullscreen: true, affectsStruts: false });
+    scope.defer(() => {
+        manager.removeChrome(root);
+        root.destroy();
+    });
     refreshVisibility();
     manager.uiGroup.set_child_above_sibling(root, manager.panelBox);
     Main.ctrlAltTabManager.addGroup(root, 'Dynamic Island', 'view-app-grid-symbolic', {
         focusCallback: focus,
-    });
-    scope.defer(() => {
-        manager.removeChrome(root);
-        root.destroy();
     });
 
     let expanded = false;
@@ -78,11 +78,11 @@ export function createHost({ scope, focus, refresh, environment }) {
             setCardExpanded(expanded);
         });
     };
-    bindDate();
     scope.defer(() => {
         setCardExpanded(false);
         binding?.dispose();
     });
+    bindDate();
     const getMetrics = () => {
         const monitor = manager.primaryMonitor;
         const monitorX = monitor?.x ?? 0;
@@ -99,8 +99,9 @@ export function createHost({ scope, focus, refresh, environment }) {
             scaleFactor: context.scale_factor,
         };
     };
-    scope.connect(Main.panel._centerBox, 'child-added', bindDate);
-    for (const box of [Main.panel._leftBox, Main.panel._rightBox])
+    if (Main.panel._centerBox)
+        scope.connect(Main.panel._centerBox, 'child-added', bindDate);
+    for (const box of [Main.panel._leftBox, Main.panel._rightBox].filter(Boolean))
         scope.connect(box, 'notify::allocation', refresh);
     scope.connect(context, 'notify::scale-factor', refresh);
     scope.connect(manager, 'monitors-changed', () => {

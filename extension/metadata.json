@@ -3,7 +3,7 @@
   "name": "Dynamic Island for Fedora",
   "description": "Permanent top-center island for GNOME Shell 49 with swipeable pages for a calendar, apps, time and quick controls, media, notifications, and a timer, to-do list or clipboard history.",
   "shell-version": ["49"],
-  "session-modes": ["user"],
+  "url": "https://github.com/amir-azzam/dynamicisland",
   "settings-schema": "org.gnome.shell.extensions.dynamic-island",
   "version": 3
 }

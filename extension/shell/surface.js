@@ -343,7 +343,9 @@ export function createSurface({
                 return Clutter.EVENT_PROPAGATE;
             if (view?.removing?.())
                 dismiss();
-            else if (['notice', 'elapsed'].includes(face.tag))
+            else if (face.tag === 'notice')
+                emit({ tag: 'activate-notice', id: face.id });
+            else if (face.tag === 'elapsed')
                 emit({ tag: 'dismiss' });
             else {
                 pressed = true;
