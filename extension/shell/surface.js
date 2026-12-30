@@ -20,6 +20,7 @@ import { createCompact, createFeedback } from './pill.js';
 import { Scope } from './scope.js';
 import { createScroll } from './scroll.js';
 import { createDrop, createShelf } from './shelf.js';
+import { createTuckView } from './tuck.js';
 
 const BUTTONS = Clutter.ModifierType.BUTTON1_MASK | Clutter.ModifierType.BUTTON2_MASK |
     Clutter.ModifierType.BUTTON3_MASK | Clutter.ModifierType.BUTTON4_MASK | Clutter.ModifierType.BUTTON5_MASK;
@@ -28,7 +29,7 @@ const LIST_KEY_STEP = 4;
 const FLOOR_HEIGHT = FACES.home[1];
 
 export function createSurface({
-    scope, apps, web, audio, utility, clipboard, controls, notifications, now, emitGesture, preferences,
+    scope, settings, apps, web, audio, utility, clipboard, controls, notifications, now, emitGesture, preferences,
 }) {
     const own = new Scope();
     scope.defer(() => own.dispose());
@@ -62,6 +63,7 @@ export function createSurface({
     const root = host.getRoot();
     const retire = () => {
         mounted = false;
+        tuck.dispose();
         view?.cancel?.();
         view?.sleep?.();
     };
@@ -71,6 +73,8 @@ export function createSurface({
     housing.add_child(background);
     const dots = createPager(PAGES, emit);
     housing.add_child(dots.actor);
+    const tuck = createTuckView({ scope: own, settings, root });
+    own.connect(settings, 'changed::enable-tuck', () => refresh(false));
     const inside = () => {
         const [x, y] = global.get_pointer();
         return withinRect(root, x, y);
@@ -119,6 +123,7 @@ export function createSurface({
         if (background.style !== style)
             background.style = style;
         const x = Math.round((width - layout.width) / 2);
+        tuck.place(x, 2 * scale);
         const y = anchored ? 0 : Math.round((height - layout.height) / 2);
         const cardHeight = anchored ? height : layout.height;
         view?.actor.set_position(x, y);
@@ -202,7 +207,7 @@ export function createSurface({
         if (view) {
             view.actor.set_size(layout.width, layout.height);
             view.arrange?.(layout.width, FLOOR_HEIGHT * scale);
-            view.update(face);
+            view.update(face, { besideTuck: tuck.besideMedia(face) });
         }
         dots.actor.width = layout.width;
         dots.update(page);
@@ -265,6 +270,7 @@ export function createSurface({
         const key = expanded ? face.tag === 'utility' ? face.widget : face.tag :
             compact ? 'compact' : face.tag === 'drop' ? 'drop' : 'feedback';
         show(empty ? null : key, page);
+        tuck.update({ face, state, layout, scale });
         motion.move(layout, {
             pressed: pressed && !expanded,
             turning,
@@ -402,6 +408,8 @@ export function createSurface({
         },
         syncEnvironment,
         running: motion.running,
+        setTuck: tuck.setOverride,
+        tuckMoving: tuck.isMoving,
         getMetrics: host.getMetrics,
         getLayout: () => layout,
         getHost: () => host,

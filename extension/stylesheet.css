@@ -487,7 +487,16 @@
 }
 
 .di-bar-group {
-    spacing: 4px;
+    spacing: 2px;
+}
+
+.di-panel-bar .di-icon-button {
+    width: 28px;
+    height: 28px;
+}
+
+.di-panel-bar .di-text-button {
+    width: 32px;
 }
 
 .di-battery {

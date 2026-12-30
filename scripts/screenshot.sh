@@ -3,7 +3,7 @@ set -euo pipefail
 ulimit -c 0
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-UUID="dynamic-island@fedora.local"
+UUID="tuck-island@amir-azzam.github.io"
 OUTPUT_DIR="${ISLAND_OUTPUT_DIR:-$ROOT/artifacts/screenshots}"
 
 if [[ -z "${ISLAND_SUITE:-}" ]]; then
@@ -17,7 +17,7 @@ if [[ -z "${ISLAND_SUITE:-}" ]]; then
   PIDS=()
   lane hidpi feed drop &
   PIDS+=("$!")
-  lane shelf actions floors &
+  lane shelf actions floors tuck &
   PIDS+=("$!")
   lane system exits pages wave &
   PIDS+=("$!")
@@ -89,6 +89,12 @@ case "$SUITE" in
   wave)
     EXPECTED=(02-compact-media 02d-wave-frame)
     ;;
+  tuck)
+    EXPECTED=(
+      26-tuck-{sleep,listen,read,dance,smile,wink,knock,sneak}
+      26b-tuck-reduced-motion 26c-tuck-music 26d-tuck-video 26e-tuck-paused
+    )
+    ;;
   feed)
     EXPECTED=(
       23-calendar 23b-calendar-other-month
@@ -102,7 +108,7 @@ case "$SUITE" in
     ;;
   hidpi)
     MONITORS="2560x1600"
-    EXPECTED=(14-hidpi-2560x1600 14b-hidpi-home-actions)
+    EXPECTED=(14-hidpi-2560x1600 14b-hidpi-home-actions 14c-hidpi-tuck)
     ;;
   *)
     echo "screenshot: unknown suite $SUITE" >&2
@@ -267,7 +273,7 @@ for name in "${EXPECTED[@]}"; do
   [[ -s "$OUTPUT_DIR/$name.png" ]] || fail "missing screenshot $name.png"
 done
 
-ERRORS="$(grep -E -A4 'JS ERROR|Dynamic Island:|St-WARNING' "$LOG" | grep -E "$UUID|Dynamic Island|dynamic-island|stylesheet\.css" || true)"
+ERRORS="$(grep -E -A4 'JS ERROR|Tuck Island:|Dynamic Island:|St-WARNING' "$LOG" | grep -E "$UUID|Tuck Island|Dynamic Island|tuck-island|stylesheet\.css" || true)"
 if [[ -n "$ERRORS" ]]; then
   printf '%s\n' "$ERRORS" | head -20 >&2 || true
   fail "the shell log reports errors from the extension"

@@ -2,6 +2,10 @@ import Atk from 'gi://Atk';
 import Clutter from 'gi://Clutter';
 import St from 'gi://St';
 
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
+
+const SHELL_MAJOR = Number.parseInt(Config.PACKAGE_VERSION, 10) || 49;
+
 const PAGE_NAMES = Object.freeze({
     calendar: 'Calendar page',
     apps: 'Apps page',
@@ -14,9 +18,10 @@ const PAGE_NAMES = Object.freeze({
 const FLOOR_NAMES = Object.freeze({ time: 'Time and date', actions: 'Action panel' });
 
 function createDots(names, styleClass, orientation, choose) {
+    const vertical = orientation === Clutter.Orientation.VERTICAL;
     const actor = new St.BoxLayout({
         style_class: styleClass,
-        orientation,
+        ...(SHELL_MAJOR >= 48 ? { orientation } : { vertical }),
         accessible_role: Atk.Role.PAGE_TAB_LIST,
     });
     const buttons = names.map((name, index) => {

@@ -3,7 +3,7 @@ set -euo pipefail
 ulimit -c 0
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-UUID="dynamic-island@fedora.local"
+UUID="tuck-island@amir-azzam.github.io"
 OUTPUT="${ISLAND_PREFS_PNG:-$ROOT/artifacts/screenshots/12-preferences.png}"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/island-prefs.XXXXXX")"
@@ -74,7 +74,7 @@ env -i \
 
 fail() {
   echo "screenshot-prefs: $1" >&2
-  grep -E 'JS ERROR|JS WARNING|Dynamic Island|dynamic-island|prefs|CRITICAL' "$LOG" | head -60 >&2 || true
+  grep -E 'JS ERROR|JS WARNING|Tuck Island|Dynamic Island|tuck-island|prefs|CRITICAL' "$LOG" | head -60 >&2 || true
   exit 1
 }
 
@@ -85,7 +85,7 @@ grep -q '"ok":true' "$RESULT" || fail "$(cat "$RESULT")"
 [[ -s "${OUTPUT%.png}-chooser.png" ]] || fail "missing app chooser screenshot"
 [[ -s "${OUTPUT%.png}-no-apps.png" ]] || fail "missing empty chooser screenshot"
 
-ERRORS="$(grep -E -A6 'JS ERROR|Gjs-CRITICAL|Gtk-CRITICAL|Adw-CRITICAL|Failed to open preferences' "$LOG" | grep -E "$UUID|prefs\.js|dynamic-island|Gtk-CRITICAL|Adw-CRITICAL" || true)"
+ERRORS="$(grep -E -A6 'JS ERROR|Gjs-CRITICAL|Gtk-CRITICAL|Adw-CRITICAL|Failed to open preferences' "$LOG" | grep -E "$UUID|prefs\.js|tuck-island|Gtk-CRITICAL|Adw-CRITICAL" || true)"
 if [[ -n "$ERRORS" ]]; then
   printf '%s\n' "$ERRORS" | head -20 >&2 || true
   fail "the session log reports preferences errors"

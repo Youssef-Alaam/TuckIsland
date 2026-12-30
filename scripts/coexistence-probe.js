@@ -12,7 +12,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
-const UUID = 'dynamic-island@fedora.local';
+const UUID = 'tuck-island@amir-azzam.github.io';
 const BLUR_UUID = 'blur-my-shell@aunetx';
 const WITH_BLUR = GLib.getenv('ISLAND_WITH_BLUR') === '1';
 const SHOT_PATH = GLib.getenv('ISLAND_SHOT');
@@ -546,7 +546,7 @@ function countActors() {
 }
 
 function checkRemoved(name) {
-    check(!Main.ctrlAltTabManager._items.some(item => item.name === 'Dynamic Island'), `${name}: focus group leaked`);
+    check(!Main.ctrlAltTabManager._items.some(item => item.name === 'Tuck Island'), `${name}: focus group leaked`);
     check(dateMenu().can_focus, `${name}: date focus not restored`);
     check(countActors().islands === 0, `${name}: island actor survived disable`);
     check(dateMenu().container.opacity === 255, `${name}: stock clock was not restored`);

@@ -17,6 +17,7 @@ export function createDesk({
     dispatch,
     getState,
     getFace,
+    setTuck,
     now,
 }) {
     return emitSignal => {
@@ -53,7 +54,7 @@ export function createDesk({
         }));
         attach('power', () => attachPower({ scope, settings, emitSignal }));
         attach('bluetooth', () => attachBluetooth({ scope, settings, emitSignal }));
-        attach('control', () => attachControl({ scope, apps, dispatch, getState, getFace, now }));
+        attach('control', () => attachControl({ scope, apps, dispatch, getState, getFace, setTuck, now }));
 
         const calendar = { perform: () => host.toggleCalendar() };
         const receivers = { timer, media, calendar, notifications };

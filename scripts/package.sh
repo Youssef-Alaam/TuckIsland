@@ -2,7 +2,7 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-UUID="dynamic-island@fedora.local"
+UUID="tuck-island@amir-azzam.github.io"
 OUT_DIR="$ROOT/dist"
 
 while [[ $# -gt 0 ]]; do
@@ -45,7 +45,7 @@ glib-compile-schemas "$ROOT/extension/schemas"
 gnome-extensions pack "$ROOT/extension" \
   --force \
   --out-dir "$OUT_DIR" \
-  --schema="schemas/org.gnome.shell.extensions.dynamic-island.gschema.xml" \
+  --schema="schemas/org.gnome.shell.extensions.tuck-island.gschema.xml" \
   --extra-source=core \
   --extra-source=icons \
   --extra-source=shell \
@@ -82,6 +82,7 @@ REQUIRED=(
   core/spectrum.js
   core/clips.js
   core/todos.js
+  core/tuck.js
   core/urlDrop.js
   shell/dropTarget.js
   shell/shelf.js
@@ -105,6 +106,8 @@ REQUIRED=(
   sources/toggles.js
   shell/surface.js
   shell/topBar.js
+  shell/tuck.js
+  shell/tuckArt.js
   shell/wave.js
   shell/webDrop.js
   sources/desk.js

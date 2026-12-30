@@ -1,10 +1,10 @@
 export const GLYPHS = Object.freeze([
     'battery', 'battery-charging', 'battery-full', 'battery-half', 'battery-low',
     'bell', 'bluetooth', 'brightness', 'check', 'chevron-left', 'chevron-right', 'close',
-    'dark-style', 'dnd', 'globe', 'keyboard-brightness', 'lock',
+    'dark-style', 'dnd', 'globe', 'keyboard-brightness', 'lock', 'logout',
     'media-next', 'media-pause', 'media-play', 'media-prev',
     'mic', 'mic-muted', 'minus', 'music', 'night-light', 'plus', 'power', 'power-mode',
-    'screenshot', 'search', 'settings', 'sleep', 'timer',
+    'restart', 'screenshot', 'search', 'settings', 'sleep', 'timer',
     'volume-high', 'volume-low', 'volume-medium', 'volume-muted', 'wifi', 'wifi-off',
 ]);
 
@@ -32,6 +32,8 @@ const SYSTEM_NAMES = Object.freeze([
     [/^alarm-/, 'timer'],
     [/^dialog-information/, 'bell'],
     [/^audio-x-generic/, 'music'],
+    [/^system-log-out/, 'logout'],
+    [/^system-reboot/, 'restart'],
 ]);
 
 const MIRRORED = Object.freeze({

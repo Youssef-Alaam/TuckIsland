@@ -3,10 +3,14 @@ import Gio from 'gi://Gio';
 import Pango from 'gi://Pango';
 import St from 'gi://St';
 
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
+
 import { clampText, formatClockDuration, formatPercent } from '../core/format.js';
 import { PRESS_SCALE } from '../core/tokens.js';
 import { islandIcon } from './icons.js';
 import { createWave } from './wave.js';
+
+const SHELL_MAJOR = Number.parseInt(Config.PACKAGE_VERSION, 10) || 49;
 
 const PRESS_MS = 100;
 const TONES = ['positive', 'warning', 'critical'];
@@ -60,7 +64,7 @@ export function createRow(styleClass, params = {}) {
 export function createColumn(styleClass, params = {}) {
     return new St.BoxLayout({
         style_class: styleClass,
-        orientation: Clutter.Orientation.VERTICAL,
+        ...(SHELL_MAJOR >= 48 ? { orientation: Clutter.Orientation.VERTICAL } : { vertical: true }),
         ...params,
     });
 }
@@ -158,8 +162,10 @@ export function createCompact(apps, audio) {
     const right = space();
     for (const child of [art.actor, left, wave.actor, pause, right, alarm, time])
         actor.add_child(child);
-    const update = ({ media, countdown }) => {
-        art.actor.visible = left.visible = Boolean(media);
+    const update = ({ media, countdown }, { besideTuck = false } = {}) => {
+        actor.text_direction = besideTuck ? Clutter.TextDirection.LTR : Clutter.get_default_text_direction();
+        art.actor.visible = Boolean(media);
+        left.visible = Boolean(media) && !besideTuck;
         wave.update(Boolean(media?.playing));
         pause.visible = Boolean(media && !media.playing);
         right.visible = Boolean(media && countdown);
@@ -208,7 +214,7 @@ export function createFeedback(emit) {
         track.visible = level;
         text.visible = !level;
         figure.visible = level || Boolean(face.figure);
-        dismiss.visible = elapsed || notice;
+        dismiss.visible = elapsed;
         setText(title, clampText(face.title || face.label, MAX_TEXT));
         setText(detail, clampText(face.body || face.detail, MAX_TEXT));
         detail.visible = Boolean(detail.text);

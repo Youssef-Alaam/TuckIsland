@@ -11,7 +11,7 @@ export function createHost({ scope, focus, refresh, environment }) {
     const root = new St.Widget({
         name: 'dynamicIslandRoot',
         style_class: 'dynamic-island-root bms-popup-blur-skip',
-        accessible_name: 'Dynamic Island',
+        accessible_name: 'Tuck Island',
         reactive: true,
         track_hover: true,
     });
@@ -37,7 +37,7 @@ export function createHost({ scope, focus, refresh, environment }) {
     });
     refreshVisibility();
     manager.uiGroup.set_child_above_sibling(root, manager.panelBox);
-    Main.ctrlAltTabManager.addGroup(root, 'Dynamic Island', 'view-app-grid-symbolic', {
+    Main.ctrlAltTabManager.addGroup(root, 'Tuck Island', 'view-app-grid-symbolic', {
         focusCallback: focus,
     });
 

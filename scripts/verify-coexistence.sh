@@ -3,7 +3,7 @@ set -euo pipefail
 ulimit -c 0
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-UUID="dynamic-island@fedora.local"
+UUID="tuck-island@amir-azzam.github.io"
 BLUR_UUID="blur-my-shell@aunetx"
 BLUR_SOURCE="${ISLAND_BLUR_SOURCE:-$HOME/.local/share/gnome-shell/extensions/$BLUR_UUID}"
 OUTPUT_DIR="${ISLAND_OUTPUT_DIR:-$ROOT/artifacts/screenshots}"
@@ -107,7 +107,7 @@ if [[ -n "$WITH_BLUR" && ! -s "$OUTPUT_DIR/$SHOT.png" ]]; then
   fail "missing screenshot $SHOT.png"
 fi
 
-PROBLEMS='^\(gnome-shell:[0-9]+\): .*-(WARNING|CRITICAL|ERROR) |JS ERROR|JS WARNING|already disposed|already been disposed|detached|Dynamic Island:'
+PROBLEMS='^\(gnome-shell:[0-9]+\): .*-(WARNING|CRITICAL|ERROR) |JS ERROR|JS WARNING|already disposed|already been disposed|detached|Tuck Island:|Dynamic Island:'
 SANDBOX_NOISE='libmutter-WARNING .*There is no colord server available'
 SANDBOX_NOISE+='|GNOME Shell-WARNING .*Failed to inhibit suspend: .*org\.freedesktop\.login1'
 SANDBOX_NOISE+='|GNOME Shell-CRITICAL .*Could not get a proxy for user .*org\.freedesktop\.login1'

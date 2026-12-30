@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-UUID="dynamic-island@fedora.local"
+UUID="tuck-island@amir-azzam.github.io"
 DEST="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/$UUID"
 
 PARTIAL=0
@@ -21,7 +21,7 @@ fi
 if ! command -v dconf >/dev/null 2>&1; then
   echo "dconf is missing. Settings were left in place." >&2
   PARTIAL=1
-elif ! dconf reset -f /org/gnome/shell/extensions/dynamic-island/; then
+elif ! dconf reset -f /org/gnome/shell/extensions/tuck-island/; then
   echo "Could not reset settings for $UUID." >&2
   PARTIAL=1
 fi

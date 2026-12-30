@@ -1,9 +1,11 @@
 import Gio from 'gi://Gio';
 
+import * as Config from 'resource:///org/gnome/shell/misc/config.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 
 import { showsLevel } from '../core/controls.js';
 
+const SHELL_MAJOR = Number.parseInt(Config.PACKAGE_VERSION, 10) || 49;
 const ENABLED_KEY = 'enable-osd';
 
 const LABELS = Object.freeze([
@@ -43,11 +45,25 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded, getFa
         !isExpanded();
 
     const releases = [
-        scope.override(Main.osdWindowManager, 'show', original => function (icon, label, levels) {
+        scope.override(Main.osdWindowManager, 'show', original => function (first, second, third, fourth, fifth) {
+            if (typeof first === 'number') {
+                if (!settings.get_boolean(ENABLED_KEY))
+                    return original.call(this, first, second, third, fourth, fifth);
+                if (first === Main.layoutManager.primaryIndex) {
+                    if (covered(second))
+                        return;
+                    if (accepts(second, fourth)) {
+                        emitSignal(levelSignal(second, third, fourth, fifth));
+                        return;
+                    }
+                }
+                return original.call(this, first, second, third, fourth, fifth);
+            }
+            const [icon, label, levels] = [first, second, third];
             if (!settings.get_boolean(ENABLED_KEY))
                 return original.call(this, icon, label, levels);
             const primaryIndex = Main.layoutManager.primaryIndex;
-            const { [primaryIndex]: primary, ...others } = levels;
+            const { [primaryIndex]: primary, ...others } = levels ?? {};
             if (primary && covered(icon)) {
                 original.call(this, icon, label, others);
                 return;
@@ -68,10 +84,17 @@ export function attachOsd({ scope, settings, host, emitSignal, isExpanded, getFa
                 return;
             }
             const { monitors, primaryIndex } = Main.layoutManager;
-            const others = Object.fromEntries(monitors
-                .map((_monitor, index) => [index, { level, maxLevel }])
-                .filter(([index]) => index !== primaryIndex));
-            this.show(icon, label, others);
+            if (SHELL_MAJOR < 49) {
+                for (let index = 0; index < monitors.length; index++) {
+                    if (index !== primaryIndex)
+                        this.show(index, icon, label, level, maxLevel);
+                }
+            } else {
+                const others = Object.fromEntries(monitors
+                    .map((_monitor, index) => [index, { level, maxLevel }])
+                    .filter(([index]) => index !== primaryIndex));
+                this.show(icon, label, others);
+            }
             if (!hidden)
                 emitSignal(levelSignal(icon, label, level, maxLevel));
         }),

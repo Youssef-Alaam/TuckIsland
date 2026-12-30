@@ -24,6 +24,7 @@ const WIDGET_NAMES = Object.freeze({
 });
 
 const ACTIVITIES = Object.freeze([
+    ['enable-tuck', 'Tuck companion', 'Animated gnome buddy on the right side of the island'],
     ['enable-media', 'Media controls'],
     ['enable-notifications', 'Notification popups', 'Expand the island when desktop notifications arrive'],
     ['enable-osd', 'Volume and brightness HUD'],
@@ -255,7 +256,7 @@ function buildTimer(settings, watch) {
     return group;
 }
 
-export default class DynamicIslandPreferences extends ExtensionPreferences {
+export default class TuckIslandPreferences extends ExtensionPreferences {
     fillPreferencesWindow(window) {
         const settings = this.getSettings();
         const handlers = [];

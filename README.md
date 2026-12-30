@@ -1,22 +1,31 @@
-# DynamicIsland v3
+# Tuck Island
 
-A GNOME Shell extension that puts playback controls, notifications, and a focus timer in a pure black pill at the top center of your primary monitor.
+A GNOME Shell extension that puts Tuck the gnome companion, live notification popups, media controls, quick settings, and a focus timer in a pure black pill at the top center of your primary monitor.
 
-Fedora 43 Workstation with GNOME Shell 49 on Wayland. [GPL-3.0-or-later](LICENSE)
+GNOME Shell 46–49 on Wayland (Red Hat family & Debian family; Windows port planned). [GPL-3.0-or-later](LICENSE)
 
-[![Watch Dynamic Island in GNOME Shell 49](artifacts/demo/poster.png)](artifacts/demo/dynamic-island-launch.mp4)
+[![Watch Tuck Island in GNOME Shell](artifacts/demo/poster.png)](artifacts/demo/tuck-island-launch.mp4)
 
-[Watch the demo (MP4)](artifacts/demo/dynamic-island-launch.mp4) or [browse screenshots](#screenshots).
+[Watch the demo (MP4)](artifacts/demo/tuck-island-launch.mp4) or [browse screenshots](#screenshots).
 
-## Install on Fedora 43
+## Install on Linux (GNOME 46–49)
 
 **Minimal top bar hides GNOME's screen recording and screen sharing indicators by default.** Turn it off in [Preferences](#preferences) to keep them visible.
 
 Run the installer as your desktop user. It needs GJS and `glib-compile-schemas`. The optional `pulseaudio-utils` package provides `parec` for the live PipeWire wave. Without it, the bars stay still.
 
+**Red Hat family (Fedora, RHEL 10, CentOS Stream 10, Rocky / AlmaLinux 10, Nobara, Bazzite):**
+
 ```bash
 sudo dnf install git gjs glib2 pulseaudio-utils
-git clone https://github.com/amir-azzam/dynamicisland.git && cd dynamicisland && bash scripts/install-fedora.sh
+git clone https://github.com/amir-azzam/TuckIsland.git && cd TuckIsland && bash scripts/install.sh
+```
+
+**Debian family (Ubuntu 24.04+, Debian 13 Trixie):**
+
+```bash
+sudo apt install git gjs libglib2.0-bin pulseaudio-utils
+git clone https://github.com/amir-azzam/TuckIsland.git && cd TuckIsland && bash scripts/install.sh
 ```
 
 **Log out and back in** after installing or updating on Wayland. The island stays visible except in fullscreen. Hover over it for 200 ms to open a card.
@@ -24,14 +33,14 @@ git clone https://github.com/amir-azzam/dynamicisland.git && cd dynamicisland &&
 <details>
 <summary>What the installer changes and how to uninstall</summary>
 
-The installer compiles the GSettings schema and replaces the installed copy at `${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/dynamic-island@fedora.local`.
+The installer compiles the GSettings schema and replaces the installed copy at `${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions/tuck-island@amir-azzam.github.io`.
 
 GNOME Shell loads the extension at login. The installer sets `org.gnome.shell disable-user-extensions` to `false`, removes the island from `disabled-extensions`, and adds it to `enabled-extensions`. It preserves the other entries in both lists.
 
 To disable the extension, remove its installed files, and reset its settings with `dconf`, run the uninstaller from the checkout.
 
 ```bash
-bash scripts/uninstall-fedora.sh
+bash scripts/uninstall.sh
 ```
 
 </details>
@@ -56,7 +65,7 @@ The island opens **Home** by default, **Now Playing** when media is loaded, or *
 | Adjust a running timer | Scroll up or down on Timer to add or subtract one minute per step |
 | Open GNOME's calendar and notifications | Right-click the island or press <kbd>Super</kbd> + <kbd>V</kbd> |
 | Open Quick Settings | <kbd>Super</kbd> + <kbd>S</kbd> |
-| Focus the island | Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Tab</kbd> and choose **Dynamic Island** |
+| Focus the island | Press <kbd>Ctrl</kbd> + <kbd>Alt</kbd> + <kbd>Tab</kbd> and choose **Tuck Island** |
 
 One flick moves one page. Touchpad gestures follow GNOME's natural scrolling setting.
 
@@ -101,7 +110,7 @@ Drag a link or text from another window to preview the site or search terms. Dro
 Choose **Settings** and then **All settings** in the island, or open Preferences from a terminal.
 
 ```bash
-gnome-extensions prefs dynamic-island@fedora.local
+gnome-extensions prefs tuck-island@amir-azzam.github.io
 ```
 
 Use **Pinned apps** to find installed applications, reorder shortcuts, or remove unavailable entries. **Utility slot** selects a widget. You can also change the keyboard shortcut and clear a saved countdown.
@@ -112,13 +121,13 @@ GNOME handles the on-screen display in fullscreen or while a card or panel menu 
 
 ### Minimal top bar and Blur my Shell
 
-**Minimal top bar** makes the bar transparent and hides all indicators except the workspace switcher and island. It also hides the panel blur from Blur my Shell. Turn off **Minimal top bar** or set `minimal-top-bar` to `false` to restore the indicators and blur. The native clock stays hidden until you disable Dynamic Island.
+**Minimal top bar** makes the bar transparent and hides all indicators except the workspace switcher and island. It also hides the panel blur from Blur my Shell. Turn off **Minimal top bar** or set `minimal-top-bar` to `false` to restore the indicators and blur. The native clock stays hidden until you disable Tuck Island.
 
 ### Icons and fonts
 
 The [rounded monochrome controls](extension/icons/) are original drawings released with the project. They contain no Apple artwork. Pinned apps, media sources, and notifications keep their own icons.
 
-The island tries SF Pro Display, SF Pro Text, Inter, then Adwaita Sans. Fedora includes Adwaita Sans, which is based on Inter. No font installation is required.
+The island tries SF Pro Display, SF Pro Text, Inter, then Adwaita Sans. Modern GNOME distributions include Adwaita Sans or Inter. No font installation is required.
 
 SF Pro is optional and isn't bundled. If your license permits, download it from [Apple](https://developer.apple.com/fonts/), put the files in `~/.local/share/fonts`, and run `fc-cache -f`. Log out and back in for the island to pick up the font.
 
@@ -130,7 +139,7 @@ SF Pro is optional and isn't bundled. If your license permits, download it from 
 
 ## Performance
 
-The idle island has no polling loop, periodic timer, or background process. Desktop events and visible time changes drive updates. One `parec` process runs while media plays and the wave is visible. It stops when you pause, open a card, enter fullscreen, lock the screen, disable animations, or disable the extension.
+Tuck redraws his small area up to 30 times a second while he is on the idle or music pill, and about 15 times a second while he sleeps or rests. The timer stops when a card, popup, menu, the overview or a fullscreen window takes over, when the screen locks, and when animations are off. Turn off **Tuck companion** in Preferences and the idle island has no periodic timer at all. Desktop events and visible time changes drive every other update. One `parec` process runs while media plays and the wave is visible. It stops when you pause, open a card, enter fullscreen, lock the screen, disable animations, or disable the extension.
 
 ## D-Bus control
 
@@ -160,6 +169,8 @@ bash scripts/islandctl.sh swipe right
 bash scripts/islandctl.sh pin remove org.gnome.Nautilus.desktop
 bash scripts/islandctl.sh timer start 25
 bash scripts/islandctl.sh timer stop
+bash scripts/islandctl.sh tuck sneak
+bash scripts/islandctl.sh tuck auto
 bash scripts/islandctl.sh signal '{"tag":"level","icon":"audio-volume-high-symbolic","label":"Volume","value":0.5,"maxLevel":1}'
 bash scripts/islandctl.sh gesture '{"tag":"toggle"}'
 bash scripts/islandctl.sh reset
@@ -170,10 +181,10 @@ bash scripts/islandctl.sh reset
 ## Packaging
 
 ```bash
-bash scripts/package-fedora.sh
+bash scripts/package.sh
 ```
 
-The script compiles the GSettings schema, packs `extension/` into `dist/dynamic-island@fedora.local.shell-extension.zip`, and checks the archive contents. It prints the path, size in bytes, and SHA-256 checksum.
+The script compiles the GSettings schema, packs `extension/` into `dist/tuck-island@amir-azzam.github.io.shell-extension.zip`, and checks the archive contents. It prints the path, size in bytes, and SHA-256 checksum.
 
 ## Verification
 
@@ -198,6 +209,6 @@ See [how to run individual screenshot suites](CONTRIBUTING.md#verify-a-change).
 
 ## License
 
-DynamicIsland is free software under the [GNU General Public License](LICENSE), version 3 or any later version.
+Tuck Island is free software under the [GNU General Public License](LICENSE), version 3 or any later version.
 
 Created in [T3 Code](https://t3.codes).

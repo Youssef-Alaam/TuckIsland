@@ -1,4 +1,4 @@
-name: Fedora checks
+name: CI
 
 on:
   push:
@@ -9,12 +9,47 @@ permissions:
   contents: read
 
 jobs:
-  fedora-ci:
+  rpm-family:
     runs-on: ubuntu-latest
-    container: fedora:43
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - fedora:43
+          - quay.io/centos/centos:stream10
+    container: ${{ matrix.image }}
     steps:
-      - name: Install Fedora dependencies
+      - name: Install RPM dependencies
         run: dnf install -y --setopt=install_weak_deps=False bash git-core nodejs gjs glib2 zip unzip
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Check for comments
+        run: node scripts/check-no-comments.mjs
+      - name: Check visual and motion rules
+        run: node scripts/check-unslop.mjs
+      - name: Check syntax and run tests in Node and GJS
+        run: node scripts/run-tests.mjs
+      - name: Compile GSettings schemas
+        run: |
+          glib-compile-schemas --strict --targetdir="$RUNNER_TEMP" extension/schemas
+          test -s "$RUNNER_TEMP/gschemas.compiled"
+
+  debian-family:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image:
+          - ubuntu:24.04
+          - debian:trixie
+    container: ${{ matrix.image }}
+    steps:
+      - name: Install DEB dependencies
+        run: |
+          export DEBIAN_FRONTEND=noninteractive
+          apt-get update
+          apt-get install -y --no-install-recommends bash git nodejs gjs libglib2.0-bin zip unzip
       - uses: actions/checkout@v7
         with:
           persist-credentials: false

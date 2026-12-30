@@ -91,32 +91,51 @@ function createVolume() {
 }
 
 function createBrightness() {
+    const legacyItem = () => Main.panel.statusArea.quickSettings?._brightness?.quickSettingsItems?.[0] ?? null;
     const scaleOf = () => Main.brightnessManager?.globalScale ?? null;
 
     const live = createLive((scope, notify) => {
         const manager = Main.brightnessManager;
-        if (!manager)
+        if (manager) {
+            const rebind = follow(scope, bound => {
+                const scale = scaleOf();
+                if (scale)
+                    bound.connect(scale, 'notify::value', notify);
+            });
+            scope.connect(manager, 'changed', () => {
+                rebind();
+                notify();
+            });
             return;
-        const rebind = follow(scope, bound => {
-            const scale = scaleOf();
-            if (scale)
-                bound.connect(scale, 'notify::value', notify);
-        });
-        scope.connect(manager, 'changed', () => {
-            rebind();
-            notify();
-        });
+        }
+        const item = legacyItem();
+        if (!item)
+            return;
+        scope.connect(item, 'notify::visible', notify);
+        if (item.slider)
+            scope.connect(item.slider, 'notify::value', notify);
     });
 
     const read = () => {
         const scale = scaleOf();
-        return { available: scale !== null, value: scale?.value ?? 0 };
+        if (scale !== null)
+            return { available: true, value: scale.value };
+        const item = legacyItem();
+        if (item?.visible && item.slider)
+            return { available: true, value: item.slider.value };
+        return { available: false, value: 0 };
     };
 
     const set = value => {
+        const clamped = Math.min(1, Math.max(0, value));
         const scale = scaleOf();
-        if (scale)
-            scale.value = Math.min(1, Math.max(0, value));
+        if (scale) {
+            scale.value = clamped;
+            return;
+        }
+        const item = legacyItem();
+        if (item?.slider)
+            item.slider.value = clamped;
     };
 
     return { ...live, read, set };

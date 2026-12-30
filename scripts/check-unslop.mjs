@@ -518,7 +518,7 @@ function checkShellJs(file, text, violations) {
 
 function checkBoundary(file, text, violations) {
     const allowed = /^extension\/(?:extension\.js|sources\/session\.js|shell\/home\.js)$/;
-    for (const { index, 0: call } of text.matchAll(/createSession|session\.(?:lock|suspend|powerOff|screenshot|openSettings)|activate(?:LockScreen|Suspend|PowerOff)/g)) {
+    for (const { index, 0: call } of text.matchAll(/createSession|session\.(?:lock|suspend|logout|restart|powerOff|screenshot|openSettings)|activate(?:LockScreen|Suspend|Logout|Restart|PowerOff)/g)) {
         if (!allowed.test(file))
             violations.push(`${file}:${lineAt(text, index)}: system action "${call}" outside the Action Panel`);
     }

@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <schemalist>
-  <schema id="org.gnome.shell.extensions.dynamic-island" path="/org/gnome/shell/extensions/dynamic-island/">
+  <schema id="org.gnome.shell.extensions.tuck-island" path="/org/gnome/shell/extensions/tuck-island/">
     <key name="pinned-apps" type="as">
       <default>[]</default>
-      <summary>Applications pinned to Dynamic Island</summary>
+      <summary>Applications pinned to Tuck Island</summary>
     </key>
     <key name="utility-widget" type="s">
       <choices>
@@ -20,7 +20,7 @@
     </key>
     <key name="toggle-shortcut" type="as">
       <default>['&lt;Super&gt;&lt;Alt&gt;i']</default>
-      <summary>Toggle Dynamic Island card</summary>
+      <summary>Toggle Tuck Island card</summary>
     </key>
     <key name="timer-ends-at" type="x">
       <default>0</default>
@@ -29,6 +29,10 @@
     <key name="timer-paused-ms" type="x">
       <default>0</default>
       <summary>Remaining milliseconds when focus countdown is paused</summary>
+    </key>
+    <key name="enable-tuck" type="b">
+      <default>true</default>
+      <summary>Show Tuck the gnome companion on the right side of the island</summary>
     </key>
     <key name="enable-media" type="b">
       <default>true</default>

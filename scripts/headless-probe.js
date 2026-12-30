@@ -15,9 +15,10 @@ import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 import { createControlSuites } from './control-probe.js';
 import { createDropSuite } from './drop-probe.js';
 import { postNotifications, stubBrightness, stubSink } from './probe-fixtures.js';
+import { createTuckSuite } from './tuck-probe.js';
 import { createWaveSuite } from './wave-probe.js';
 
-const UUID = 'dynamic-island@fedora.local';
+const UUID = 'tuck-island@amir-azzam.github.io';
 const OUTPUT_DIR = GLib.getenv('ISLAND_OUTPUT_DIR');
 const ASSET_DIR = GLib.getenv('ISLAND_ASSET_DIR');
 const RESULT_PATH = GLib.getenv('ISLAND_RESULT');
@@ -1059,13 +1060,16 @@ async function checkPopups(input, artPath) {
 
     const batch = postNotifications([{ title: 'One' }, { title: 'Two' }, { title: 'Three', isTransient: true }]);
     await settle();
-    check(controller().getFace().title === 'One' && state().queue.length === 2 && !tray._banner, 'burst overlapped');
-    await input.click(...centerOf(mappedByName('Dismiss')));
+    check(controller().getFace().title === 'One' && state().queue.length === 2 && !tray._banner &&
+        !mappedByName('Dismiss'), 'burst overlapped or showed dismiss button');
+    touch({ tag: 'dismiss' });
+    await settle();
     check(!batch.activated.length && batch.source.notifications.includes(batch.notifications[0]) &&
         controller().getFace().title === 'Two', 'dismiss activated or removed a stored notification');
     batch.notifications[1].destroy();
     check(controller().getFace().title === 'Three', 'externally destroyed notice stayed visible');
-    await input.click(...centerOf(mappedByName('Dismiss')));
+    touch({ tag: 'dismiss' });
+    await settle();
     check(tag() === 'idle' && batch.source.notifications.length === 1 && !tray._banner, 'transient notice survived');
     await input.move(...away);
     batch.source.destroy();
@@ -1142,6 +1146,11 @@ async function scenario() {
         await input.key(Clutter.KEY_Escape);
         await input.move(1280, 900);
         checkAsleep('hidpi');
+        await settle();
+        controller().setTuck('sneak');
+        await Scripting.sleep(4100);
+        assertActive('14c-hidpi-tuck', 'idle');
+        await capture('14c-hidpi-tuck', { width: 640, height: 152 });
         return;
     }
     await input.move(...away);
@@ -1177,6 +1186,7 @@ async function scenario() {
         monitors: checkSecondPrimary,
         ...createControlSuites(kit),
         ...createDropSuite(kit),
+        ...createTuckSuite(kit),
         ...createWaveSuite(kit),
     };
     if (['media', 'pages'].includes(suite))

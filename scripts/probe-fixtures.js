@@ -117,6 +117,8 @@ export function stubSession() {
     for (const [property, method, call] of [
         ['canLockScreen', 'activateLockScreen', 'lock'],
         ['canSuspend', 'activateSuspend', 'suspend'],
+        ['canLogout', 'activateLogout', 'logout'],
+        ['canRestart', 'activateRestart', 'restart'],
         ['canPowerOff', 'activatePowerOff', 'powerOff'],
     ]) {
         Object.defineProperty(actions, property, { get: () => true, configurable: true });

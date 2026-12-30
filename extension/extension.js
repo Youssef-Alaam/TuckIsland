@@ -103,6 +103,7 @@ export default class DynamicIslandExtension extends Extension {
             session: createSession(scope),
         };
         const surface = createSurface({
+            settings,
             apps,
             web: createWeb(Shell.AppSystem.get_default(), scope),
             audio: createAudio(),
@@ -128,6 +129,7 @@ export default class DynamicIslandExtension extends Extension {
             dispatch,
             getState,
             getFace,
+            setTuck: animation => surface.setTuck(animation),
             now: clock.now,
         });
 
@@ -140,6 +142,8 @@ export default class DynamicIslandExtension extends Extension {
             getLayout,
             getMetrics: () => surface.getMetrics(),
             running: () => surface.running(),
+            setTuck: animation => surface.setTuck(animation),
+            tuckMoving: () => surface.tuckMoving(),
             hasWake: () => this._conductor.hasWake(),
             getHost: () => surface.getHost(),
             now: clock.now,

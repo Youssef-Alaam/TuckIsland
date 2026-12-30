@@ -25,6 +25,7 @@ import { createSpectrum } from '../extension/core/spectrum.js';
 import { sampleSpring } from '../extension/core/spring.js';
 import { editTodos, parseTodos } from '../extension/core/todos.js';
 import { MAX_CLIPS, MAX_NOTIFICATIONS, MAX_TODOS, PAGES, SPRINGS, TIMINGS, WIDGETS } from '../extension/core/tokens.js';
+import { createTuck, isVideoMedia, TUCK_ANIMS, TUCK_IDLE_CYCLE, tuckCue } from '../extension/core/tuck.js';
 import { MAX_DROP_BYTES, pickDropType, readDrop } from '../extension/core/urlDrop.js';
 import { Scope } from '../extension/shell/scope.js';
 import { countSubscriptions, createLive } from '../extension/sources/live.js';
@@ -437,8 +438,10 @@ test('GNOME icon names map to island glyphs and app icons pass through', () => {
     equal(map(['network-wireless', 'network-wireless-signal-good', 'network-wireless-disabled',
         'network-wireless-offline']), ['wifi', 'wifi', 'wifi-off', 'wifi-off']);
     equal(map(['bluetooth-active', 'bluetooth-disabled', 'power-profile-balanced', 'power-profile-performance',
-        'night-light', 'dark-mode', 'notifications-disabled', 'alarm', 'dialog-information']),
-    ['bluetooth', 'bluetooth', 'power-mode', 'power-mode', 'night-light', 'dark-style', 'dnd', 'timer', 'bell']);
+        'night-light', 'dark-mode', 'notifications-disabled', 'alarm', 'dialog-information',
+        'system-log-out', 'system-reboot']),
+    ['bluetooth', 'bluetooth', 'power-mode', 'power-mode', 'night-light', 'dark-style', 'dnd', 'timer', 'bell',
+        'logout', 'restart']);
     equal(['org.gnome.Nautilus', 'bluetooth-manager', 'battery-monitor', 'mail-unread-symbolic', ''].map(name => glyphFor(name)),
         Array(5).fill(null));
     equal(['chevron-left', 'media-next', 'media-play'].map(name => glyphFor(name, true)),
@@ -1547,6 +1550,153 @@ test('a reset spectrum behaves like a new one', () => {
     used.push(samples(1, tone(80, 1)).subarray(0, 9001));
     used.reset();
     equal(play(used, bytes), play(createSpectrum(RANGE), bytes));
+});
+
+const FRAME = 1 / 60;
+
+function playTuck(tuck, seconds, inspect = () => {}) {
+    for (let elapsed = 0; elapsed < seconds; elapsed += FRAME) {
+        tuck.advance(FRAME);
+        inspect(tuck);
+    }
+}
+
+function tuckNumbers(tuck) {
+    return [
+        ...Object.values(tuck.channels).flatMap(({ v, d }) => [v, d]),
+        ...tuck.hat.flatMap(({ x, y }) => [x, y]), tuck.crown.x, tuck.crown.y, tuck.yaw, tuck.kick, tuck.flip,
+        ...tuck.fx.flatMap(({ x, y, age }) => [x, y, age]), ...tuck.at(0, -8),
+    ];
+}
+
+test('tuck plays all eight animations with finite bounded values', () => {
+    equal([...TUCK_ANIMS].sort(), ['dance', 'knock', 'listen', 'read', 'sleep', 'smile', 'sneak', 'wink']);
+    for (const name of TUCK_ANIMS) {
+        const tuck = createTuck();
+        tuck.play(name);
+        playTuck(tuck, 26, () => {
+            ok(tuck.name === name, `${name} turned into ${tuck.name}`);
+            ok(tuckNumbers(tuck).every(value => Number.isFinite(value) && Math.abs(value) < 5000), `${name} diverged`);
+            ok(tuck.fx.length <= 16, `${name} kept ${tuck.fx.length} effects`);
+        });
+    }
+    let refused = false;
+    try {
+        createTuck().play('constructor');
+    } catch (_error) {
+        refused = true;
+    }
+    ok(refused, 'an unknown animation was accepted');
+});
+
+test('tuck snaps to the same key pose from any state', () => {
+    for (const name of TUCK_ANIMS) {
+        const fresh = createTuck();
+        fresh.snap(name);
+        const used = createTuck();
+        used.play('sneak');
+        playTuck(used, 4);
+        used.snap(name);
+        equal(tuckNumbers(used), tuckNumbers(fresh), name);
+        equal(fresh.isPeeking(), name === 'sneak', `${name} peeking`);
+    }
+});
+
+test('tuck hangs below the rim only while sneaking', () => {
+    const tuck = createTuck();
+    tuck.play('sneak');
+    const seen = [];
+    let deepest = 0;
+    playTuck(tuck, 9, () => {
+        if (seen.at(-1) !== tuck.isPeeking())
+            seen.push(tuck.isPeeking());
+        deepest = Math.max(deepest, ...tuck.hat.map(bead => bead.y));
+    });
+    equal(seen, [false, true, false]);
+    ok(deepest > 40 && deepest < 67, `the bell reached ${deepest}`);
+});
+
+test('tuck springs stay continuous when an animation is interrupted', () => {
+    for (const from of TUCK_ANIMS) {
+        for (const to of TUCK_ANIMS) {
+            const tuck = createTuck();
+            tuck.play(from);
+            playTuck(tuck, 4.3);
+            const before = Object.entries(tuck.channels).map(([key, { v }]) => [key, v]);
+            tuck.play(to);
+            tuck.step(1 / 240);
+            for (const [key, value] of before) {
+                const jump = Math.abs(tuck.v(key) - value);
+                const distance = Math.abs(tuck.channels[key].t - value);
+                ok(jump < 0.5 + 0.2 * distance, `${from} to ${to}: ${key} jumped by ${jump}`);
+            }
+        }
+    }
+    const tuck = createTuck();
+    tuck.play('read');
+    playTuck(tuck, 6.3);
+    ok(tuck.v('lit') > 0.9 && tuck.v('chair') < 1, 'reading never settled');
+    tuck.play('smile');
+    playTuck(tuck, 3);
+    ok(tuck.v('lit') < 0.05 && tuck.v('book') < 0.05 && tuck.v('chair') > 52, 'an interruption left the props on stage');
+});
+
+test('tuck cycles through idle with a breathing pause between clips', () => {
+    const tuck = createTuck();
+    tuck.follow('idle');
+    const order = [];
+    playTuck(tuck, 85, () => {
+        if (order.at(-1) !== tuck.name)
+            order.push(tuck.name);
+    });
+    equal(order.slice(0, 13), [...TUCK_IDLE_CYCLE.flatMap(name => [name, 'breathe']), TUCK_IDLE_CYCLE[0]]);
+    tuck.follow('idle');
+    ok(tuck.name === order.at(-1) && tuck.t > 0, 'the same cue restarted the cycle');
+});
+
+test('tuck keeps his props while media holds the cue', () => {
+    for (const [name, prop] of [['listen', 'phones'], ['read', 'book']]) {
+        const tuck = createTuck();
+        tuck.follow(name);
+        playTuck(tuck, 7);
+        playTuck(tuck, 30, () => ok(tuck.v(prop) > 0.8, `${name} dropped the ${prop} at ${tuck.t}`));
+        tuck.follow(name, { held: false });
+        let lowest = 1;
+        playTuck(tuck, 14, () => {
+            lowest = Math.min(lowest, tuck.v(prop));
+        });
+        ok(lowest < 0.2, `${name} on request never put the ${prop} away`);
+    }
+});
+
+test('tuck ignores broken and oversized time steps', () => {
+    const tuck = createTuck();
+    tuck.advance(-4);
+    ok(tuck.t === 0, 'time ran backwards');
+    tuck.advance(3600);
+    ok(tuck.t <= 0.11, `a sleep skipped ${tuck.t} s`);
+});
+
+test('tuck follows the face', () => {
+    const video = { desktopId: 'org.gnome.Totem.desktop', title: 'Film', playing: true };
+    const cues = [
+        { tag: 'idle' }, { tag: 'compact-media', media: song() }, { tag: 'compact-media', media: video },
+        { tag: 'compact-media', media: { ...video, playing: false } },
+    ];
+    equal(cues.map(tuckCue), ['idle', 'listen', 'read', 'sleep']);
+    const firefox = { id: 'org.mpris.MediaPlayer2.firefox.instance_1_82|/track|x' };
+    const minutes = count => count * 60_000_000;
+    for (const media of [
+        video, { desktopId: 'vlc.desktop', title: 'Holiday' }, { id: 'org.mpris.MediaPlayer2.mpv|/1|x', title: 'x' },
+        { title: 'holiday.MKV' }, { ...firefox, title: 'The Lantern House official trailer' },
+        { ...firefox, title: 'Talk', lengthUs: minutes(40) }, { desktopId: 'google-chrome.desktop', title: 'Show S02E04' },
+    ])
+        ok(isVideoMedia(media), `missed the video ${canonical(media)}`);
+    for (const media of [
+        null, undefined, {}, song(), { desktopId: 'spotify.desktop', title: 'Trailer', lengthUs: minutes(40) },
+        { ...firefox, title: 'Slow Tide', lengthUs: minutes(4) }, { desktopId: 'vlc.desktop', title: 'tide.flac' },
+    ])
+        ok(!isVideoMedia(media), `took ${canonical(media)} for a video`);
 });
 
 test('format helpers', () => {

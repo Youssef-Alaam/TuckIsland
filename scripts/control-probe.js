@@ -4,6 +4,7 @@ import Gio from 'gi://Gio';
 import GLib from 'gi://GLib';
 import St from 'gi://St';
 
+import * as SystemActions from 'resource:///org/gnome/shell/misc/systemActions.js';
 import { getInputSourceManager } from 'resource:///org/gnome/shell/ui/status/keyboard.js';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
@@ -12,7 +13,7 @@ import { nativeToggle, postNotifications, stubBrightness, stubSession, stubSink,
 
 const { LEFT, RIGHT, UP, DOWN } = Clutter.ScrollDirection;
 const PAGES = ['calendar', 'apps', 'home', 'media', 'notifications', 'utility', 'settings'];
-const SYSTEM_BUTTONS = ['Lock', 'Sleep', 'Power off'];
+const SYSTEM_BUTTONS = ['Lock', 'Sleep', 'Log out', 'Restart', 'Power off'];
 const TILE_TITLES = ['Wi-Fi', 'Bluetooth', 'Power Mode', 'Night Light', 'Dark Style', 'Do Not Disturb'];
 const NOTES = [
     { title: 'Ferry timetable changed', body: 'Boats leave every <b>40 minutes</b>\nfrom Monday', minutes: 180 },
@@ -86,7 +87,15 @@ export function createControlSuites(kit) {
         await shoot('21b-home-actions-minimal', 'home', cardCrop());
         inBounds('minimal panel');
         check(!mappedByName('Brightness') && !mappedByClass('di-battery'), 'absent hardware is still shown');
-        check(SYSTEM_BUTTONS.every(name => !mappedByName(name)), 'unavailable system actions are shown');
+        const actions = SystemActions.getDefault();
+        check([
+            ['Lock', actions.canLockScreen],
+            ['Sleep', actions.canSuspend],
+            ['Log out', actions.canLogout],
+            ['Restart', actions.canRestart],
+            ['Power off', actions.canPowerOff],
+        ].every(([name, available]) => Boolean(mappedByName(name)) === available),
+        'system action visibility disagreed with SystemActions');
         check(allByClass('di-text-button').length === 0, 'one input source shows the language chip');
         const wifi = tileOf('Wi-Fi');
         check(wifi.opacity < 255 && !wifi.reactive && !wifi.can_focus && wifi.accessible_name === 'Wi-Fi, Unavailable',
@@ -158,7 +167,7 @@ export function createControlSuites(kit) {
         await Scripting.sleep(100);
         check(tag() === 'home' && !state().passing &&
             Main.osdWindowManager._osdWindows.every(window => !window.visible), 'a level OSD covered its own slider');
-        const settings = Main.extensionManager.lookup('dynamic-island@fedora.local').stateObj.getSettings();
+        const settings = Main.extensionManager.lookup('tuck-island@amir-azzam.github.io').stateObj.getSettings();
         settings.set_boolean('enable-osd', false);
         Main.osdWindowManager.showAll(Gio.ThemedIcon.new('audio-volume-high-symbolic'), null, 0.5, 1);
         await Scripting.sleep(150);
@@ -269,7 +278,13 @@ export function createControlSuites(kit) {
             await leaveCard();
         }
         check(calls.length === 0, `sliding panel fired ${JSON.stringify(calls)}`);
-        for (const [name, call] of [['Lock', 'lock'], ['Sleep', 'suspend'], ['Power off', 'powerOff']]) {
+        for (const [name, call] of [
+            ['Lock', 'lock'],
+            ['Sleep', 'suspend'],
+            ['Log out', 'logout'],
+            ['Restart', 'restart'],
+            ['Power off', 'powerOff'],
+        ]) {
             await home();
             await press(name);
             check(calls.at(-1)?.call === call && calls.at(-1).modal === 0 && !state().open, `${name} did not run`);
@@ -286,7 +301,7 @@ export function createControlSuites(kit) {
         await input.move(...away);
 
         const before = calls.length;
-        for (const gesture of ['powerOff', 'suspend', 'lock', 'screenshot', 'openSettings', 'hold', 'environment'])
+        for (const gesture of ['powerOff', 'restart', 'logout', 'suspend', 'lock', 'screenshot', 'openSettings', 'hold', 'environment'])
             check((await send(gesture)) === false, `D-Bus accepted ${gesture}`);
         check(calls.length === before, 'D-Bus reached a system action');
         await runCli('open', 'home');
@@ -298,8 +313,8 @@ export function createControlSuites(kit) {
         await settle();
     }
 
-    const send = tagName => new Promise((resolve, reject) => Gio.DBus.session.call('org.dynamicisland.Control',
-        '/org/dynamicisland/Control', 'org.dynamicisland.Control', 'SendGesture',
+    const send = tagName => new Promise((resolve, reject) => Gio.DBus.session.call('org.tuckisland.Control',
+        '/org/tuckisland/Control', 'org.tuckisland.Control', 'SendGesture',
         new GLib.Variant('(s)', [JSON.stringify({ tag: tagName })]), null, Gio.DBusCallFlags.NONE, -1, null,
         (connection, result) => {
             try {
@@ -520,7 +535,7 @@ export function createControlSuites(kit) {
     };
 
     async function checkTodoScroll() {
-        const settings = Main.extensionManager.lookup('dynamic-island@fedora.local').stateObj.getSettings();
+        const settings = Main.extensionManager.lookup('tuck-island@amir-azzam.github.io').stateObj.getSettings();
         settings.set_string('utility-widget', 'todo');
         settings.set_string('todo-items', JSON.stringify(Array.from({ length: 12 }, (_, index) =>
             ({ id: `task-${index}`, text: `Check buoy ${index + 1}`, done: false }))));

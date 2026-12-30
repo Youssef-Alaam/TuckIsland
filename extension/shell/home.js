@@ -109,12 +109,14 @@ function createPanel({ sliders, toggles, layouts, session }, emit, { resized, fi
         leaveFor(session.openSettings)).button;
     const lock = createIconButton('lock', 'Lock', leaveFor(session.lock)).button;
     const sleepButton = createIconButton('sleep', 'Sleep', leaveFor(session.suspend)).button;
+    const logout = createIconButton('logout', 'Log out', leaveFor(session.logout)).button;
+    const restart = createIconButton('restart', 'Restart', leaveFor(session.restart)).button;
     const powerOff = createIconButton('power', 'Power off', leaveFor(session.powerOff)).button;
     const bar = createRow('di-panel-bar');
     for (const child of [
         group([battery, language]), gap(),
         group([screenshot, settings]), gap(),
-        group([lock, sleepButton, powerOff]),
+        group([lock, sleepButton, logout, restart, powerOff]),
     ])
         bar.add_child(child);
 
@@ -157,6 +159,8 @@ function createPanel({ sliders, toggles, layouts, session }, emit, { resized, fi
         const available = session.read();
         lock.visible = available.lock;
         sleepButton.visible = available.suspend;
+        logout.visible = available.logout;
+        restart.visible = available.restart;
         powerOff.visible = available.powerOff;
     };
 

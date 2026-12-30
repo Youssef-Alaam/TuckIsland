@@ -39,4 +39,4 @@ else
 fi
 
 echo "[5/5] package"
-bash "$ROOT/scripts/package-fedora.sh" --out-dir "$TMP_PKG_DIR"
+bash "$ROOT/scripts/package.sh" --out-dir "$TMP_PKG_DIR"

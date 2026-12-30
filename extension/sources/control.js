@@ -2,11 +2,11 @@ import Gio from 'gi://Gio';
 
 import { acceptsGesture, acceptsSignal, publicState } from '../core/remote.js';
 
-const BUS_NAME = 'org.dynamicisland.Control';
-const OBJECT_PATH = '/org/dynamicisland/Control';
+const BUS_NAME = 'org.tuckisland.Control';
+const OBJECT_PATH = '/org/tuckisland/Control';
 const INTERFACE_XML = `
 <node>
-  <interface name="org.dynamicisland.Control">
+  <interface name="org.tuckisland.Control">
     <method name="GetState">
       <arg type="s" direction="out" name="state"/>
     </method>
@@ -31,6 +31,10 @@ const INTERFACE_XML = `
     <method name="StopTimer">
       <arg type="b" direction="out" name="accepted"/>
     </method>
+    <method name="SetTuck">
+      <arg type="s" direction="in" name="animation"/>
+      <arg type="b" direction="out" name="accepted"/>
+    </method>
     <method name="Reset">
       <arg type="b" direction="out" name="accepted"/>
     </method>
@@ -50,7 +54,7 @@ function parseObject(payload) {
     }
 }
 
-export function attachControl({ scope, apps, dispatch, getState, getFace, now }) {
+export function attachControl({ scope, apps, dispatch, getState, getFace, setTuck, now }) {
     const implementation = {
         GetState() {
             return JSON.stringify(publicState(getState(), getFace(), now()));
@@ -99,8 +103,12 @@ export function attachControl({ scope, apps, dispatch, getState, getFace, now })
             });
             return true;
         },
+        SetTuck(animation) {
+            return setTuck(animation);
+        },
         Reset() {
             const at = Date.now();
+            setTuck('auto');
             dispatch({ type: 'touch', at, gesture: { tag: 'drag', item: null, inside: false } });
             dispatch({ type: 'sense', at, signal: { tag: 'media', media: null } });
             dispatch({ type: 'touch', at, gesture: { tag: 'timer', action: 'stop', minutes: 0 } });

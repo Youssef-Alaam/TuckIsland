@@ -7,7 +7,7 @@ import Shell from 'gi://Shell';
 import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as Scripting from 'resource:///org/gnome/shell/ui/scripting.js';
 
-const UUID = 'dynamic-island@fedora.local';
+const UUID = 'tuck-island@amir-azzam.github.io';
 const OUTPUT = GLib.getenv('ISLAND_PREFS_PNG');
 const RESULT_PATH = GLib.getenv('ISLAND_RESULT');
 const POLL_MS = 200;
@@ -19,7 +19,7 @@ const CAPTURE_HEIGHT = 940;
 function prefsWindow() {
     return global.get_window_actors()
         .map(actor => actor.meta_window)
-        .find(window => window.title === 'Dynamic Island for Fedora') ?? null;
+        .find(window => window.title === 'Tuck Island (Dynamic Island)') ?? null;
 }
 
 async function waitFor(probe, what) {

@@ -8,7 +8,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import { createLive } from './live.js';
 
 const SETTINGS_ID = 'org.gnome.Settings.desktop';
-const GUARDS = ['can-lock-screen', 'can-suspend', 'can-power-off'];
+const GUARDS = ['can-lock-screen', 'can-suspend', 'can-logout', 'can-restart', 'can-power-off'];
 
 export function createSession(scope) {
     let pendingShot = 0;
@@ -34,6 +34,8 @@ export function createSession(scope) {
         return {
             lock: actions.canLockScreen,
             suspend: actions.canSuspend,
+            logout: actions.canLogout,
+            restart: actions.canRestart,
             powerOff: actions.canPowerOff,
         };
     };
@@ -50,6 +52,8 @@ export function createSession(scope) {
         read,
         lock: () => attempt(() => SystemActions.getDefault().activateLockScreen()),
         suspend: () => attempt(() => SystemActions.getDefault().activateSuspend()),
+        logout: () => attempt(() => SystemActions.getDefault().activateLogout()),
+        restart: () => attempt(() => SystemActions.getDefault().activateRestart()),
         powerOff: () => attempt(() => SystemActions.getDefault().activatePowerOff()),
         openSettings: () => attempt(() => {
             const app = Shell.AppSystem.get_default().lookup_app(SETTINGS_ID);

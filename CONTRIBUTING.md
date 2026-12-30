@@ -1,6 +1,6 @@
-# Contributing to DynamicIsland
+# Contributing to Tuck Island
 
-Use Fedora 43 Workstation with GNOME Shell 49 on Wayland. Run commands from the repository root.
+Use GNOME Shell 46–49 on Wayland (Red Hat or Debian family). Run commands from the repository root.
 
 ## Set up a development system
 
@@ -50,15 +50,15 @@ To repeat one suite, set `ISLAND_SUITE` on the screenshot command.
 ISLAND_SUITE=media bash scripts/screenshot.sh
 ```
 
-The suites are `shelf`, `activity`, `media`, `pages`, `utility`, `actions`, `floors`, `system`, `exits`, `feed`, `drop`, `wave`, `monitors`, and `hidpi`. The full run uses four parallel groups because six concurrent Shell sessions have stalled in the graphics driver.
+The suites are `shelf`, `activity`, `media`, `pages`, `utility`, `actions`, `floors`, `system`, `exits`, `feed`, `drop`, `wave`, `tuck`, `monitors`, and `hidpi`. The full run uses four parallel groups because six concurrent Shell sessions have stalled in the graphics driver.
 
-To try the change in your own session, follow the [installation instructions](README.md#install-on-fedora-43). Run `bash scripts/install-fedora.sh` again after edits, then log out and back in on Wayland.
+To try the change in your own session, follow the [installation instructions](README.md#install-on-linux-gnome-4649). Run `bash scripts/install.sh` again after edits, then log out and back in on Wayland.
 
 ## Open an issue
 
 Search existing issues first. Choose **Bug report** for a reproducible problem or **Feature request** for a proposed change.
 
-For bugs, include the shortest steps to reproduce, the expected and actual results, Fedora and GNOME Shell versions, session type, display scaling, and relevant extensions. Mention Blur my Shell and **Minimal top bar**. To check recent Shell messages, run this after reproducing the problem.
+For bugs, include the shortest steps to reproduce, the expected and actual results, distribution and GNOME Shell versions, session type, display scaling, and relevant extensions. Mention Blur my Shell and **Minimal top bar**. To check recent Shell messages, run this after reproducing the problem.
 
 ```bash
 journalctl --user -b _COMM=gnome-shell --since "5 minutes ago" --no-pager

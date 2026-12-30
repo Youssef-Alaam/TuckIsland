@@ -1,5 +1,5 @@
 name: Feature request
-description: Suggest a change to how Dynamic Island works.
+description: Suggest a change to how Tuck Island works.
 body:
   - type: textarea
     id: problem
@@ -19,8 +19,8 @@ body:
     id: environment
     attributes:
       label: Desktop setup
-      description: If the request depends on your setup, include the Fedora and GNOME Shell versions, session type, and display scaling.
-      placeholder: Fedora 43, GNOME Shell 49, Wayland, 150% scaling
+      description: If the request depends on your setup, include the distribution, GNOME Shell version, session type, and display scaling.
+      placeholder: RHEL 10 / Ubuntu 24.04 / Debian 13, GNOME Shell 46–49, Wayland, 150% scaling
   - type: input
     id: extensions
     attributes:

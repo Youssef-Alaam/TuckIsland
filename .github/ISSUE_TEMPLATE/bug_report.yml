@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a problem you can reproduce in Dynamic Island.
+description: Report a problem you can reproduce in Tuck Island.
 body:
   - type: textarea
     id: behavior
@@ -16,10 +16,11 @@ body:
     validations:
       required: true
   - type: input
-    id: fedora
+    id: distro
     attributes:
-      label: Fedora version
-      description: Run `cat /etc/fedora-release`.
+      label: Distribution and version
+      description: Run `grep PRETTY_NAME /etc/os-release`.
+      placeholder: Fedora 43, RHEL 10, Ubuntu 24.04, Debian 13
     validations:
       required: true
   - type: input

@@ -1,9 +1,8 @@
 {
-  "uuid": "dynamic-island@fedora.local",
-  "name": "Dynamic Island for Fedora",
-  "description": "Permanent top-center island for GNOME Shell 49 with swipeable pages for a calendar, apps, time and quick controls, media, notifications, and a timer, to-do list or clipboard history.",
-  "shell-version": ["49"],
-  "url": "https://github.com/amir-azzam/dynamicisland",
-  "settings-schema": "org.gnome.shell.extensions.dynamic-island",
-  "version": 3
+  "uuid": "tuck-island@amir-azzam.github.io",
+  "name": "Tuck Island (Dynamic Island)",
+  "description": "Dynamic Island for GNOME Shell with Tuck the gnome companion, live notification popups, media controls, quick settings, calendar, apps, and utilities.",
+  "shell-version": ["46", "47", "48", "49"],
+  "url": "https://github.com/amir-azzam/TuckIsland",
+  "settings-schema": "org.gnome.shell.extensions.tuck-island"
 }
