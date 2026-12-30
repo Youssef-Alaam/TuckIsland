@@ -53,7 +53,7 @@ export function pickDropType(mimes) {
 function decode(bytes, encoding) {
     try {
         return new TextDecoder(encoding, { fatal: true }).decode(bytes).replace(/\0+$/, '');
-    } catch {
+    } catch (_error) {
         return '';
     }
 }

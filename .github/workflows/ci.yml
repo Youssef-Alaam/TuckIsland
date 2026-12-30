@@ -63,3 +63,22 @@ jobs:
         run: |
           glib-compile-schemas --strict --targetdir="$RUNNER_TEMP" extension/schemas
           test -s "$RUNNER_TEMP/gschemas.compiled"
+
+  plasma6:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:43
+    steps:
+      - name: Install Plasma 6 test dependencies
+        run: dnf install -y --setopt=install_weak_deps=False bash git-core nodejs zip unzip kf6-kpackage qt6-qtdeclarative qt6-qtdeclarative-devel
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Verify Plasma core sync and package
+        run: |
+          node scripts/sync-plasma-core.mjs --check
+          bash scripts/package-plasma.sh --out-dir "$RUNNER_TEMP"
+          TMP_XDG="$(mktemp -d)"
+          XDG_DATA_HOME="$TMP_XDG" kpackagetool6 -t Plasma/Applet -i plasma/package
+          XDG_DATA_HOME="$TMP_XDG" kpackagetool6 -t Plasma/Applet --show io.github.amir_azzam.tuckisland
+          QML_BIN="$(command -v qml6 || command -v qml || echo /usr/lib64/qt6/bin/qml)"
+          QT_QPA_PLATFORM=offscreen "$QML_BIN" scripts/plasma-test.qml

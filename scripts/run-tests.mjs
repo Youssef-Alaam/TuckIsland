@@ -110,8 +110,11 @@ function recordTest(label, result) {
 
 const files = [];
 walk(join(ROOT, 'extension'), files);
+walk(join(ROOT, 'plasma', 'package', 'contents', 'code'), files);
 walk(join(ROOT, 'scripts'), files);
 files.sort();
+
+record('sync plasma core', run(process.execPath, [join(ROOT, 'scripts', 'sync-plasma-core.mjs'), '--check']));
 
 for (const file of files) {
     const rel = relative(ROOT, file);

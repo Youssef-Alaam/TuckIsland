@@ -1,0 +1,21 @@
+{
+    "KPackageStructure": "Plasma/Applet",
+    "KPlugin": {
+        "Authors": [
+            {
+                "Name": "Amir Azzam"
+            }
+        ],
+        "BugReportUrl": "https://github.com/amir-azzam/TuckIsland/issues",
+        "Category": "System Information",
+        "Description": "Dynamic Island for KDE Plasma 6 with Tuck the gnome companion, live notification popups, media controls, Control Center, calendar, pinned apps, focus timer, to-do list, and optional clipboard history.",
+        "EnabledByDefault": true,
+        "Icon": "preferences-desktop-notification",
+        "Id": "io.github.amir_azzam.tuckisland",
+        "License": "GPL-3.0-or-later",
+        "Name": "Tuck Island (Dynamic Island)",
+        "Version": "1.0.0",
+        "Website": "https://github.com/amir-azzam/TuckIsland"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}

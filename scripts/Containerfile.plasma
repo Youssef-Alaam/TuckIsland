@@ -1,0 +1,30 @@
+FROM registry.fedoraproject.org/fedora:43
+
+RUN dnf install -y --setopt=install_weak_deps=False \
+    bash \
+    nodejs \
+    zip \
+    unzip \
+    qt6-qtbase-gui \
+    qt6-qtdeclarative \
+    qt6-qtdeclarative-devel \
+    qt6-qtsvg \
+    qt6-qt5compat \
+    kf6-kpackage \
+    kf6-kirigami \
+    kf6-ksvg \
+    kf6-kconfig \
+    kf6-kcmutils \
+    kf6-bluez-qt \
+    libplasma \
+    plasma-workspace \
+    plasma-pa \
+    plasma-nm \
+    powerdevil \
+    mesa-dri-drivers \
+    mesa-libGL \
+    dejavu-sans-fonts \
+    abattis-cantarell-fonts \
+    && dnf clean all
+
+WORKDIR /workspace

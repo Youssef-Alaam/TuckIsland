@@ -15,6 +15,7 @@ const ELAPSED_ITEM = Object.freeze({ title: 'Time is up', detail: 'Focus countdo
 
 const finiteOr = (value, fallback) => Number.isFinite(value) ? value : fallback;
 const clamp = (value, low, high) => Math.min(Math.max(value, low), high);
+const merge = (...parts) => Object.assign({}, ...parts);
 const still = state => ({ state, commands: [] });
 const persist = countdown => ({ to: 'timer', action: 'persist', countdown });
 
@@ -75,12 +76,11 @@ function remainingDwell(passing, at) {
 
 function present(state, passing, at) {
     const holds = state.hovered && !blocked(state) && canWait(passing);
-    return {
-        ...state,
+    return merge(state, {
         held: holds,
         openAt: null,
-        passing: { ...passing, until: holds ? null : at + passing.remainingMs },
-    };
+        passing: merge(passing, { until: holds ? null : at + passing.remainingMs }),
+    });
 }
 
 function trimQueue(queue) {
@@ -97,19 +97,21 @@ function enqueue(state, passing) {
         waiting.kind === passing.kind && waiting.item.id === passing.item.id);
     const queue = index < 0
         ? [...state.queue, passing]
-        : state.queue.with(index, passing);
-    return { ...state, queue: trimQueue(queue) };
+        : state.queue.map((item, atIndex) => atIndex === index ? passing : item);
+    return merge(state, { queue: trimQueue(queue) });
 }
 
 function suspendPassing(state, at) {
     const { passing } = state;
     if (passing === null)
         return state;
-    const cleared = { ...state, passing: null };
+    const cleared = merge(state, { passing: null });
     const remainingMs = remainingDwell(passing, at);
     if (!canWait(passing) || remainingMs <= 0)
         return cleared;
-    return { ...cleared, queue: trimQueue([{ ...passing, remainingMs, until: null }, ...state.queue]) };
+    return merge(cleared, {
+        queue: trimQueue([merge(passing, { remainingMs, until: null }), ...state.queue]),
+    });
 }
 
 function replacesFront(front, incoming) {
@@ -137,7 +139,7 @@ function promoteQueue(state, at) {
     if (state.passing !== null || state.open !== null || state.queue.length === 0)
         return state;
     const next = state.queue.reduce((best, waiting) => waiting.rank > best.rank ? waiting : best);
-    return present({ ...state, queue: state.queue.filter(waiting => waiting !== next) }, next, at);
+    return present(merge(state, { queue: state.queue.filter(waiting => waiting !== next) }), next, at);
 }
 
 export function countdownRemaining(countdown, at) {
@@ -151,7 +153,7 @@ export function countdownRemaining(countdown, at) {
 function finishCountdown(state, at) {
     if (state.countdown === null || countdownRemaining(state.countdown, at) > 0)
         return still(state);
-    const finished = { ...state, ...(state.open ? closed(state) : {}), countdown: null };
+    const finished = merge(state, state.open ? closed(state) : {}, { countdown: null });
     return {
         state: admit(finished, createPassing('elapsed', ELAPSED_ITEM), at),
         commands: [{ to: 'timer', action: 'complete' }, persist(null)],
@@ -160,7 +162,7 @@ function finishCountdown(state, at) {
 
 function expirePassing(state, at) {
     const until = state.passing?.until ?? null;
-    return until !== null && until <= at ? { ...state, passing: null } : state;
+    return until !== null && until <= at ? merge(state, { passing: null }) : state;
 }
 
 function mediaExpiresAt(state) {
@@ -173,7 +175,7 @@ function expireMedia(state, at) {
     const expiresAt = mediaExpiresAt(state);
     if (expiresAt === null || expiresAt > at)
         return state;
-    return { ...state, media: null, mediaPausedAt: null, expiredMediaId: state.media.id };
+    return merge(state, { media: null, mediaPausedAt: null, expiredMediaId: state.media.id });
 }
 
 function blocked(state) {
@@ -203,63 +205,59 @@ function settle(state, at) {
     const finished = finishCountdown(expirePassing(state, at), at);
     let next = promoteQueue(expireMedia(finished.state, at), at);
     if (next.held && !next.passing && !HOLDING_PAGES.has(next.open))
-        next = { ...next, held: false };
+        next = merge(next, { held: false });
     if (next.closeAt !== null && next.closeAt <= at)
-        next = { ...next, ...closed(next) };
+        next = merge(next, closed(next));
     if (next.openAt !== null && !canPreview(next))
-        next = { ...next, openAt: null };
+        next = merge(next, { openAt: null });
     if (next.openAt !== null && next.openAt <= at)
         next = openPreferred(next, next.side, at, false);
     return { state: next, commands: finished.commands };
 }
 
 function normalizeMedia(media, at) {
-    return {
-        ...media,
+    return merge(media, {
         playing: Boolean(media.playing),
         lengthUs: Math.max(0, finiteOr(media.lengthUs, 0)),
         positionUs: Math.max(0, finiteOr(media.positionUs, 0)),
         rate: finiteOr(media.rate, 1),
         sampledAt: finiteOr(media.sampledAt, at),
-    };
+    });
 }
 
 function senseMedia(state, media, at) {
     if (!media) {
-        return {
-            ...state,
+        return merge(state, {
             media: null,
             mediaPausedAt: null,
             expiredMediaId: null,
             held: isHeld(state),
             closeAt: state.open && !state.pinned && !state.hovered
                 ? state.closeAt ?? at + TIMINGS.hoverCloseGraceMs : null,
-        };
+        });
     }
     const next = normalizeMedia(media, at);
     if (next.playing)
-        return { ...state, media: next, mediaPausedAt: null, expiredMediaId: null };
+        return merge(state, { media: next, mediaPausedAt: null, expiredMediaId: null });
     if (state.expiredMediaId !== null && state.expiredMediaId === next.id)
         return state;
     const stillPaused = state.media?.id === next.id && state.mediaPausedAt !== null;
-    return {
-        ...state,
+    return merge(state, {
         media: next,
         mediaPausedAt: stillPaused ? state.mediaPausedAt : at,
         expiredMediaId: null,
-    };
+    });
 }
 
 function retract(state, id) {
     const matches = passing => passing !== null && passing.item.id === id &&
         (passing.kind === 'notice' || passing.kind === 'status');
     const removed = matches(state.passing);
-    return {
-        ...state,
+    return merge(state, {
         passing: removed ? null : state.passing,
         suppressed: removed ? state.hovered : state.suppressed,
         queue: state.queue.filter(waiting => !matches(waiting)),
-    };
+    });
 }
 
 function sense(state, signal, at) {
@@ -267,15 +265,15 @@ function sense(state, signal, at) {
     case 'media':
         return senseMedia(state, signal.media, at);
     case 'countdown':
-        return { ...state, countdown: signal.countdown ?? null };
+        return merge(state, { countdown: signal.countdown ?? null });
     case 'pins':
-        return { ...state, pinnedApps: normalizePins(signal.ids) };
+        return merge(state, { pinnedApps: normalizePins(signal.ids) });
     case 'utility':
-        return WIDGETS.includes(signal.widget) ? { ...state, utility: signal.widget } : state;
+        return WIDGETS.includes(signal.widget) ? merge(state, { utility: signal.widget }) : state;
     case 'todos':
-        return { ...state, todos: signal.items };
+        return merge(state, { todos: signal.items });
     case 'clips':
-        return { ...state, clips: signal.ids };
+        return merge(state, { clips: signal.ids });
     case 'level':
     case 'status':
     case 'notice':
@@ -290,12 +288,12 @@ function sense(state, signal, at) {
 function openCard(state, page, at, { pinned = true, visiting = null, floor = 0 } = {}) {
     if (blocked(state) || !PAGES.includes(page))
         return state;
-    return {
-        ...suspendPassing(state, at), open: page, floor, visiting, pinned, held: false, openAt: null,
+    return merge(suspendPassing(state, at), {
+        open: page, floor, visiting, pinned, held: false, openAt: null,
         floorGuardUntil: floor === state.floor ? state.floorGuardUntil : at + TIMINGS.floorGuardMs,
         closeAt: pinned || state.hovered ? null : at + TIMINGS.hoverCloseGraceMs,
         guardUntil: pinned || state.open ? null : at + TIMINGS.clickGuardMs,
-    };
+    });
 }
 
 function turnPage(state, direction, at) {
@@ -321,39 +319,39 @@ function turnFloor(state, requested, at) {
 }
 
 function closeCard(state) {
-    return { ...state, ...closed(state), passing: null };
+    return merge(state, closed(state), { passing: null });
 }
 
 function enter(state, gesture, at) {
-    const next = { ...state, hovered: true, closeAt: null, side: gesture.side };
+    const next = merge(state, { hovered: true, closeAt: null, side: gesture.side });
     if (blocked(next) || gesture.buttons || next.suppressed)
-        return { ...next, suppressed: true, openAt: null };
+        return merge(next, { suppressed: true, openAt: null });
     if (next.passing && canWait(next.passing)) {
         const remainingMs = remainingDwell(next.passing, at);
-        return { ...next, held: true, passing: { ...next.passing, remainingMs, until: null } };
+        return merge(next, { held: true, passing: merge(next.passing, { remainingMs, until: null }) });
     }
     if (!canPreview(next))
         return next;
-    return { ...next, openAt: next.openAt ?? at + TIMINGS.hoverOpenMs };
+    return merge(next, { openAt: next.openAt ?? at + TIMINGS.hoverOpenMs });
 }
 
 function leave(state, gesture, at) {
-    const next = { ...state, hovered: false, suppressed: false, openAt: null };
+    const next = merge(state, { hovered: false, suppressed: false, openAt: null });
     if (isHeld(state)) {
         const remainingMs = Math.max(state.passing.remainingMs, TIMINGS.hoverCloseGraceMs);
-        return present(next, { ...state.passing, remainingMs }, at);
+        return present(next, merge(state.passing, { remainingMs }), at);
     }
     if (!state.open || state.pinned || state.held)
         return next;
     const closeAt = at + (gesture.vacated ? TIMINGS.shrinkGraceMs : TIMINGS.hoverCloseGraceMs);
-    return { ...next, closeAt: Math.min(state.closeAt ?? closeAt, closeAt) };
+    return merge(next, { closeAt: Math.min(state.closeAt ?? closeAt, closeAt) });
 }
 
 function resetInteraction(state, gesture, at) {
-    const next = { ...state, ...closed(state), hovered: gesture.inside ?? state.hovered };
+    const next = merge(state, closed(state), { hovered: gesture.inside ?? state.hovered });
     next.suppressed = next.hovered;
     if (isHeld(state))
-        next.passing = { ...state.passing, until: at + state.passing.remainingMs };
+        next.passing = merge(state.passing, { until: at + state.passing.remainingMs });
     return next;
 }
 
@@ -373,7 +371,7 @@ function seekMedia(state, requestedUs, at) {
         return still(state);
     const positionUs = Math.round(clamp(requestedUs, 0, media.lengthUs));
     return {
-        state: { ...state, media: { ...media, positionUs, sampledAt: at } },
+        state: merge(state, { media: merge(media, { positionUs, sampledAt: at }) }),
         commands: [{ to: 'media', action: 'seek', positionUs }],
     };
 }
@@ -389,7 +387,7 @@ function skipMedia(state, seconds, at) {
     const fromUs = mediaPosition(media, at);
     const positionUs = Math.round(clamp(fromUs + seconds * US_PER_SECOND, 0, media.lengthUs));
     return {
-        state: { ...state, media: { ...media, positionUs, sampledAt: at } },
+        state: merge(state, { media: merge(media, { positionUs, sampledAt: at }) }),
         commands: [{ to: 'media', action: 'skip', positionUs, offsetUs: Math.round(positionUs - fromUs) }],
     };
 }
@@ -397,26 +395,24 @@ function skipMedia(state, seconds, at) {
 function hold(state, active, at) {
     if (!HOLDING_PAGES.has(state.open) || state.passing)
         return state;
-    return {
-        ...state,
+    return merge(state, {
         held: Boolean(active),
         closeAt: active || state.pinned || state.hovered ? null : at + TIMINGS.hoverCloseGraceMs,
-    };
+    });
 }
 
 function changeCountdown(state, countdown) {
-    return { state: { ...state, countdown }, commands: [persist(countdown)] };
+    return { state: merge(state, { countdown }), commands: [persist(countdown)] };
 }
 
 function startCountdown(state, minutes, at) {
     if (!Number.isFinite(minutes) || minutes <= 0)
         return still(state);
     const durationMs = Math.min(minutes * MS_PER_MINUTE, MAX_COUNTDOWN_MS);
-    const acknowledged = {
-        ...state,
+    const acknowledged = merge(state, {
         passing: state.passing?.kind === 'elapsed' ? null : state.passing,
         queue: state.queue.filter(waiting => waiting.kind !== 'elapsed'),
-    };
+    });
     return changeCountdown(acknowledged, { tag: 'running', endsAt: at + durationMs });
 }
 
@@ -455,10 +451,10 @@ function touch(state, gesture, at) {
     switch (gesture.tag) {
     case 'environment': {
         const { overview, fullscreen, menuOpen } = gesture;
-        return still({ ...resetInteraction(state, gesture, at), overview, fullscreen, menuOpen });
+        return still(merge(resetInteraction(state, gesture, at), { overview, fullscreen, menuOpen }));
     }
     case 'drag':
-        return still({ ...resetInteraction(state, gesture, at), drag: gesture.item ?? null });
+        return still(merge(resetInteraction(state, gesture, at), { drag: gesture.item ?? null }));
     case 'press':
         if (gesture.target === 'calendar')
             return { state: closeCard(state), commands: [{ to: 'calendar', action: 'toggle' }] };
@@ -478,7 +474,7 @@ function touch(state, gesture, at) {
     case 'toggle':
         return still(state.open ? closeCard(state) : openPreferred(state, null, at, true));
     case 'demote':
-        return still(state.hovered ? { ...state, pinned: false } : closeCard(state));
+        return still(state.hovered ? merge(state, { pinned: false }) : closeCard(state));
     case 'close':
         return still(closeCard(state));
     case 'activate-notice':
@@ -489,7 +485,7 @@ function touch(state, gesture, at) {
             commands: [{ to: 'notifications', action: 'activate', id: gesture.id }],
         };
     case 'dismiss':
-        return still(state.passing ? { ...state, held: false, passing: null, suppressed: state.hovered }
+        return still(state.passing ? merge(state, { held: false, passing: null, suppressed: state.hovered })
             : closeCard(state));
     case 'enter':
         return still(enter(state, gesture, at));
@@ -513,11 +509,10 @@ function touch(state, gesture, at) {
 }
 
 function part(state) {
-    return {
-        ...createInitialState(),
+    return merge(createInitialState(), {
         countdown: state.countdown,
         expiredMediaId: state.expiredMediaId,
-    };
+    });
 }
 
 function mediaPosition(media, at) {
@@ -578,7 +573,7 @@ function cardFace(state, countdown, at) {
     case 'settings':
         return { tag: open, widget: state.utility };
     default:
-        return { tag: open, ...utilityView(state, countdown) };
+        return merge({ tag: open }, utilityView(state, countdown));
     }
 }
 
@@ -594,7 +589,7 @@ function utilityView(state, countdown) {
 function computeFace(state, at) {
     const { media, open, passing } = state;
     if (state.drag)
-        return { ...state.drag, tag: 'drop' };
+        return merge(state.drag, { tag: 'drop' });
     const countdown = countdownView(state.countdown, at);
     if (passing !== null)
         return passingFace(passing);

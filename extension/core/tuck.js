@@ -66,7 +66,7 @@ export function isVideoMedia(media) {
     if (!media || AUDIO_FILE.test(title))
         return false;
     const player = String(media.id ?? '').split('|')[0].replace('org.mpris.MediaPlayer2.', '');
-    const app = `${media.desktopId ?? ''} ${player}`.replaceAll('_', ' ');
+    const app = `${media.desktopId ?? ''} ${player}`.replace(/_/g, ' ');
     if (VIDEO_FILE.test(title) || VIDEO_APP.test(app))
         return true;
     return BROWSER_APP.test(app) && (VIDEO_TITLE.test(title) || (media.lengthUs ?? 0) >= LONG_VIDEO_US);
@@ -525,7 +525,7 @@ class Tuck {
     }
 
     play(name) {
-        if (!Object.hasOwn(CLIPS, name))
+        if (!Object.prototype.hasOwnProperty.call(CLIPS, name))
             throw new RangeError(`Unknown Tuck animation ${name}`);
         this.name = name;
         this.t = 0;
@@ -680,7 +680,7 @@ class Tuck {
             bead.y += vy + ((restY - bead.y) * pull + TAIL_GRAVITY) * dt * dt;
         });
         for (let pass = 0; pass < 4; pass++) {
-            let anchor = { ...this.crown };
+            let anchor = { x: this.crown.x, y: this.crown.y };
             this.hat.forEach((bead, i) => {
                 const dx = bead.x - anchor.x;
                 const dy = bead.y - anchor.y;

@@ -540,6 +540,17 @@ for (const path of readdirSync(extension, { recursive: true }).sort()) {
     checked++;
 }
 
+const plasma = join(ROOT, 'plasma', 'package', 'contents');
+for (const path of readdirSync(plasma, { recursive: true }).sort()) {
+    if (!/\.(?:qml|mjs)$/.test(path))
+        continue;
+    const full = join(plasma, path);
+    const file = relative(ROOT, full);
+    const text = readFileSync(full, 'utf8');
+    checkShellJs(file, text, violations);
+    checked++;
+}
+
 const icons = readdirSync(join(extension, 'icons')).sort();
 const expected = GLYPHS.map(glyph => `di-${glyph}-symbolic.svg`).sort();
 for (const name of new Set([...icons, ...expected])) {

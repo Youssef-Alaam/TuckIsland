@@ -35,7 +35,7 @@ export function editTodos(items, action, value) {
             : items;
     }
     if (action === 'toggle' && items.some(({ id }) => id === value))
-        return items.map(item => item.id === value ? { ...item, done: !item.done } : item);
+        return items.map(item => item.id === value ? Object.assign({}, item, { done: !item.done }) : item);
     if (action === 'clear' && items.some(({ done }) => done))
         return items.filter(({ done }) => !done);
     return items;

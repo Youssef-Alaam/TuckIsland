@@ -1,8 +1,8 @@
 # Tuck Island
 
-A GNOME Shell extension that puts Tuck the gnome companion, live notification popups, media controls, quick settings, and a focus timer in a pure black pill at the top center of your primary monitor.
+A Dynamic Island for **GNOME Shell 46–49** and **KDE Plasma 6** that puts Tuck the gnome companion, live notification popups, media controls, quick settings, and a focus timer in a pure black pill at the top center of your screen.
 
-GNOME Shell 46–49 on Wayland (Red Hat family & Debian family; Windows port planned). [GPL-3.0-or-later](LICENSE)
+GNOME Shell 46–49 (Wayland) & KDE Plasma 6 (Wayland & X11) on Red Hat, Debian, and Arch families (Windows port planned). [GPL-3.0-or-later](LICENSE)
 
 https://github.com/user-attachments/assets/f50bbdcd-cf1a-4ef3-8497-1587671ba27c
 
@@ -43,6 +43,36 @@ To disable the extension, remove its installed files, and reset its settings wit
 
 ```bash
 bash scripts/uninstall.sh
+```
+
+</details>
+
+## Install on Linux (KDE Plasma 6)
+
+Tuck Island ships as a native **Plasma 6 Plasmoid** (`io.github.amir_azzam.tuckisland`) sharing the exact same pure-JavaScript state machine and Tuck physics engine with the GNOME extension — zero compilation required.
+
+**Fedora KDE, Kubuntu 24.10+, Arch / EndeavourOS / CachyOS, openSUSE Tumbleweed, Bazzite KDE:**
+
+```bash
+git clone https://github.com/amir-azzam/TuckIsland.git && cd TuckIsland && bash scripts/install-plasma.sh --add-panel
+```
+
+Omit `--add-panel` if you prefer to add **Tuck Island (Dynamic Island)** to an existing top panel via **Edit Mode -> Add Widgets**.
+
+<details>
+<summary>Manual .plasmoid install and uninstall</summary>
+
+Build a KDE Store / `kpackagetool6` `.plasmoid` package:
+
+```bash
+bash scripts/package-plasma.sh
+kpackagetool6 -t Plasma/Applet -i dist/io.github.amir_azzam.tuckisland.plasmoid
+```
+
+Uninstall the Plasma 6 widget:
+
+```bash
+bash scripts/uninstall-plasma.sh
 ```
 
 </details>
@@ -184,23 +214,25 @@ bash scripts/islandctl.sh reset
 
 ```bash
 bash scripts/package.sh
+bash scripts/package-plasma.sh
 ```
 
-The script compiles the GSettings schema, packs `extension/` into `dist/tuck-island@amir-azzam.github.io.shell-extension.zip`, and checks the archive contents. It prints the path, size in bytes, and SHA-256 checksum.
+`package.sh` compiles the GSettings schema, packs `extension/` into `dist/tuck-island@amir-azzam.github.io.shell-extension.zip`, and checks archive contents. `package-plasma.sh` verifies core sync and packs `plasma/package/` into `dist/io.github.amir_azzam.tuckisland.plasmoid` for KDE Store or `kpackagetool6`.
 
 ## Verification
 
-The fast check covers comments, visual rules, syntax, tests under both Node and GJS, and package contents.
+The fast check covers comments, visual rules, syntax, core sync, tests under Node and GJS, and package contents.
 
 ```bash
 bash scripts/verify.sh --skip-screenshots
 ```
 
-The full run adds headless GNOME Shell screenshots and checks coexistence with Blur my Shell when installed. The separate Preferences probe opens the real GTK window from the island and drives it with virtual input.
+The full GNOME run adds headless GNOME Shell screenshots and checks coexistence with Blur my Shell when installed. The Plasma 6 check runs `kpackagetool6` install tests, Qt 6 `QJSEngine` core tests, and offscreen Qt 6 screenshots inside a rootless Podman container.
 
 ```bash
 bash scripts/verify.sh
 bash scripts/screenshot-prefs.sh
+bash scripts/plasma-verify.sh
 ```
 
 See [how to run individual screenshot suites](CONTRIBUTING.md#verify-a-change).

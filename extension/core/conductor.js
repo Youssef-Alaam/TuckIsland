@@ -44,7 +44,7 @@ export function createConductor({
 
     const process = event => {
         const at = Math.max(latestAt, Number.isFinite(event.at) ? event.at : clock.now());
-        const next = step(state, { ...event, at });
+        const next = step(state, Object.assign({}, event, { at }));
         latestAt = at;
         state = next.state;
         face = next.face;

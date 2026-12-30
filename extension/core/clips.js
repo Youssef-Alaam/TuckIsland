@@ -14,5 +14,5 @@ export function rememberClip(clips, text) {
 }
 
 export function previewClip(text) {
-    return clampText(String(text ?? '').trimStart().slice(0, PREVIEW_SOURCE), PREVIEW_LENGTH);
+    return clampText(String(text ?? '').replace(/^\s+/, '').slice(0, PREVIEW_SOURCE), PREVIEW_LENGTH);
 }

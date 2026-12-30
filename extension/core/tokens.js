@@ -14,20 +14,27 @@ export const WIDGETS = Object.freeze(['timer', 'todo', 'clipboard']);
 
 const CARD = Object.freeze([360, 212, 24]);
 
-export const FACES = Object.freeze({
-    idle: [128, 28, 14],
-    'compact-media': [160, 28, 14],
-    'compact-timer': [144, 28, 14],
-    split: [224, 28, 14],
-    ...Object.fromEntries(PAGES.map(page => [page, CARD])),
-    actions: [360, 296, 24],
-    'actions-compact': [360, 264, 24],
-    drop: [264, 72, 20],
-    level: [248, 32, 16],
-    status: [264, 32, 16],
-    elapsed: [264, 48, 20],
-    notice: [344, 72, 20],
-});
+export const FACES = Object.freeze(Object.assign(
+    {
+        idle: [128, 28, 14],
+        'compact-media': [160, 28, 14],
+        'compact-timer': [144, 28, 14],
+        split: [224, 28, 14],
+    },
+    PAGES.reduce((map, page) => {
+        map[page] = CARD;
+        return map;
+    }, {}),
+    {
+        actions: [360, 296, 24],
+        'actions-compact': [360, 264, 24],
+        drop: [264, 72, 20],
+        level: [248, 32, 16],
+        status: [264, 32, 16],
+        elapsed: [264, 48, 20],
+        notice: [344, 72, 20],
+    }
+));
 
 export const SPRINGS = Object.freeze({
     expand: { damping: 0.62, frequency: 24, duration: 420 },

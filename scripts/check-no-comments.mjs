@@ -5,8 +5,8 @@ import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const TARGETS = ['extension', 'tests', 'scripts'];
-const EXTENSIONS = new Set(['.js', '.mjs', '.css', '.xml', '.svg', '.sh']);
+const TARGETS = ['extension', 'plasma', 'tests', 'scripts'];
+const EXTENSIONS = new Set(['.js', '.mjs', '.qml', '.css', '.xml', '.svg', '.sh']);
 
 function lineAt(text, index) {
     let line = 1;
@@ -473,7 +473,7 @@ for (const file of files) {
     }
     const rel = relative(ROOT, file);
     const extension = extname(file);
-    if (extension === '.js' || extension === '.mjs')
+    if (extension === '.js' || extension === '.mjs' || extension === '.qml')
         scanJs(text, rel, violations);
     else if (extension === '.css')
         scanCss(text, rel, violations);
