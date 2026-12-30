@@ -1,6 +1,12 @@
 pub mod config;
 
 #[cfg(windows)]
+pub mod win32_drop;
+#[cfg(windows)]
+pub mod win32_notifications;
+#[cfg(windows)]
+pub mod win32_probe;
+#[cfg(windows)]
 pub mod win32_system;
 #[cfg(windows)]
 pub mod win32_window;
