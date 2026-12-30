@@ -4,9 +4,7 @@ A GNOME Shell extension that puts Tuck the gnome companion, live notification po
 
 GNOME Shell 46–49 on Wayland (Red Hat family & Debian family; Windows port planned). [GPL-3.0-or-later](LICENSE)
 
-
-https://github.com/user-attachments/assets/d56d1b54-062c-4b54-bca9-a270a1210b84
-
+https://github.com/user-attachments/assets/f50bbdcd-cf1a-4ef3-8497-1587671ba27c
 
 [![Watch Tuck Island in GNOME Shell](artifacts/demo/poster.png)](artifacts/demo/tuck-island-launch.mp4)
 
