@@ -28,6 +28,15 @@ pub struct MediaInfo {
 }
 
 impl MediaInfo {
+    pub fn skipped_position_us(&self, now_ms: i64, secs: i32) -> i64 {
+        let target = (self.current_position_us(now_ms) + secs as i64 * 1_000_000).max(0);
+        if self.length_us > 0 {
+            target.min(self.length_us)
+        } else {
+            target
+        }
+    }
+
     pub fn current_position_us(&self, now_ms: i64) -> i64 {
         let elapsed = if self.playing {
             (now_ms - self.sampled_at_ms).max(0) * 1000
@@ -218,7 +227,7 @@ impl Default for SystemSnapshot {
             tiles: vec![
                 ToggleTile { id: "wifi", icon: "wifi", title: "Wi-Fi", detail: "Connected".into(), active: true, available: true },
                 ToggleTile { id: "bluetooth", icon: "bluetooth", title: "Bluetooth", detail: "On".into(), active: true, available: true },
-                ToggleTile { id: "dnd", icon: "dnd", title: "Focus Assist", detail: "Off".into(), active: false, available: true },
+                ToggleTile { id: "dnd", icon: "dnd", title: "Focus Assist", detail: "Settings".into(), active: false, available: true },
                 ToggleTile { id: "night", icon: "night-light", title: "Night Light", detail: "Off".into(), active: false, available: true },
                 ToggleTile { id: "power", icon: "power-mode", title: "Power Mode", detail: "Balanced".into(), active: false, available: true },
                 ToggleTile { id: "dark", icon: "dark-style", title: "Dark Style", detail: "Dark".into(), active: true, available: true },
@@ -454,10 +463,14 @@ impl IslandState {
         }
     }
 
-    pub fn push_notification(&mut self, item: NotificationItem, now_ms: i64) {
+    pub fn list_notification(&mut self, item: NotificationItem) {
         self.notifications.retain(|n| n.id != item.id);
-        self.notifications.insert(0, item.clone());
+        self.notifications.insert(0, item);
         self.notifications.truncate(MAX_NOTIFICATIONS);
+    }
+
+    pub fn push_notification(&mut self, item: NotificationItem, now_ms: i64) {
+        self.list_notification(item.clone());
         self.admit(
             PassingItem::Notice {
                 id: item.id,
