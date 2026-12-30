@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::sync::mpsc::Sender;
 
 use windows::core::{implement, w, Result};
@@ -25,9 +26,14 @@ pub struct IslandDropTarget {
     pub hwnd: HWND,
     pub message: u32,
     pub events: Sender<DropEvent>,
+    pub accepts: Cell<bool>,
 }
 
 impl IslandDropTarget_Impl {
+    fn answer(&self, offered: DROPEFFECT) -> DROPEFFECT {
+        if self.accepts.get() { allowed(offered) } else { DROPEFFECT_NONE }
+    }
+
     fn tell(&self, event: DropEvent) {
         let _ = self.events.send(event);
         unsafe {
@@ -107,13 +113,14 @@ fn action_of(data: Option<&IDataObject>) -> Option<DropAction> {
 impl IDropTarget_Impl for IslandDropTarget_Impl {
     fn DragEnter(&self, data: Option<&IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
         let action = action_of(data);
-        unsafe { *effect = if action.is_some() { allowed(*effect) } else { DROPEFFECT_NONE } };
+        self.accepts.set(action.is_some());
+        unsafe { *effect = self.answer(*effect) };
         self.tell(DropEvent::Over(action));
         Ok(())
     }
 
     fn DragOver(&self, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        unsafe { *effect = allowed(*effect) };
+        unsafe { *effect = self.answer(*effect) };
         Ok(())
     }
 
@@ -123,8 +130,10 @@ impl IDropTarget_Impl for IslandDropTarget_Impl {
     }
 
     fn Drop(&self, data: Option<&IDataObject>, _: MODIFIERKEYS_FLAGS, _: &POINTL, effect: *mut DROPEFFECT) -> Result<()> {
-        unsafe { *effect = allowed(*effect) };
-        self.tell(match action_of(data) {
+        let action = action_of(data);
+        self.accepts.set(action.is_some());
+        unsafe { *effect = self.answer(*effect) };
+        self.tell(match action {
             Some(action) => DropEvent::Dropped(action),
             None => DropEvent::Over(None),
         });

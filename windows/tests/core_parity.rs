@@ -167,3 +167,24 @@ fn arabic_and_missing_glyphs_are_drawn() {
     let (_, right) = ink(&"\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} ".repeat(20), 100.0);
     assert!(right <= 100);
 }
+
+#[test]
+fn skipping_works_when_the_track_length_is_unknown() {
+    let track = |length_us: i64| MediaInfo {
+        id: "player".into(),
+        identity: "player".into(),
+        title: "Live".into(),
+        artist: String::new(),
+        playing: false,
+        can_next: true,
+        can_prev: true,
+        can_seek: length_us > 0,
+        position_us: 60_000_000,
+        length_us,
+        sampled_at_ms: 0,
+    };
+    assert_eq!(track(0).skipped_position_us(0, 10), 70_000_000);
+    assert_eq!(track(0).skipped_position_us(0, -10), 50_000_000);
+    assert_eq!(track(0).skipped_position_us(0, -90), 0);
+    assert_eq!(track(65_000_000).skipped_position_us(0, 10), 65_000_000);
+}

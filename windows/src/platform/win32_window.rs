@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
 use std::sync::mpsc::{channel, Receiver};
@@ -486,7 +487,7 @@ impl AppRuntime {
             HitAction::MediaNext => control_media("next"),
             HitAction::MediaSkip(secs) => {
                 if let Some(m) = &mut self.state.media {
-                    let next = (m.current_position_us(now_ms) + secs as i64 * 1_000_000).clamp(0, m.length_us);
+                    let next = m.skipped_position_us(now_ms, secs);
                     seek_media_us(next);
                     m.position_us = next;
                     m.sampled_at_ms = now_ms;
@@ -843,7 +844,7 @@ pub fn run_event_loop() -> Result<(), String> {
         .map_err(|e| e.to_string())?;
 
         let (drop_tx, drops) = channel();
-        let drop_target: IDropTarget = IslandDropTarget { hwnd, message: WM_DROP, events: drop_tx }.into();
+        let drop_target: IDropTarget = IslandDropTarget { hwnd, message: WM_DROP, events: drop_tx, accepts: Cell::new(false) }.into();
         let _ = RegisterDragDrop(hwnd, &drop_target);
         let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, HOT_KEY_MODIFIERS(MOD_WIN.0 | MOD_ALT.0), b'I' as u32);
 
