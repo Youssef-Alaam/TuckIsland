@@ -1,5 +1,7 @@
 # Tuck Island
 
+> **This is Amir's version for Windows, patched.** Tuck Island is made by [amir-azzam](https://github.com/amir-azzam/TuckIsland). This copy keeps his design and features and only fixes bugs in the Windows version. The list is in [WINDOWS-PATCHES.md](WINDOWS-PATCHES.md).
+
 A Dynamic Island for **GNOME Shell 46–49**, **KDE Plasma 6**, and **Windows 11/10 (Pure Native Rust)** that puts Tuck the gnome companion, live notification popups, media controls, quick settings, and a focus timer in a pure black pill at the top center of your screen.
 
 GNOME Shell 46–49 (Wayland), KDE Plasma 6 (Wayland & X11), and Windows 11/10 (pure Win32 + `tiny-skia`, zero WebView2, 0% GPU). [GPL-3.0-or-later](LICENSE)

@@ -2,7 +2,7 @@ use tiny_skia::Pixmap;
 use tuck_island::core::calendar::{month_grid, month_heading, shift_month, YearMonth};
 use tuck_island::core::collections::{classify_drop, DropAction};
 use tuck_island::core::format::{format_clock_duration, relative_time};
-use tuck_island::core::island::{Face, IslandState, MediaInfo, PassingItem};
+use tuck_island::core::island::{Face, IslandState, MediaInfo, NotificationItem, PassingItem};
 use tuck_island::core::spectrum::Spectrum;
 use tuck_island::core::tokens::{Page, UtilityWidget};
 use tuck_island::core::tuck::{is_video_app, Chan, Tuck, TuckAnim, TuckCue};
@@ -129,4 +129,41 @@ fn renderer_produces_pixels_and_hit_zones() {
     let hits = renderer.render_into(&mut pm, &state, &tuck, &ctx);
     assert!(hits.len() >= 15);
     assert!(pm.data().iter().any(|&b| b > 0));
+}
+
+#[test]
+fn earlier_notifications_are_listed_without_popping() {
+    let item = |id: &str| NotificationItem {
+        id: id.into(),
+        app: "Mail".into(),
+        title: "Hello".into(),
+        body: "World".into(),
+        icon: "bell".into(),
+        at_ms: 0,
+    };
+    let mut s = IslandState::default();
+    s.list_notification(item("1"));
+    assert_eq!((s.notifications.len(), s.face()), (1, Face::Idle));
+    s.push_notification(item("2"), 1000);
+    assert_eq!(s.notifications.len(), 2);
+    assert!(matches!(s.face(), Face::Notice { .. }));
+}
+
+#[cfg(windows)]
+#[test]
+fn arabic_and_missing_glyphs_are_drawn() {
+    use tuck_island::render::text::{Align, FontAtlas, Weight};
+    let fonts = FontAtlas::load_system();
+    let ink = |text: &str, width: f32| {
+        let mut pm = Pixmap::new(300, 40).unwrap();
+        fonts.draw(&mut pm, text, 0.0, 4.0, width, 20.0, Weight::Regular, Align::Left, [255; 4]);
+        let columns: Vec<usize> = pm.data().chunks_exact(4).enumerate().filter(|(_, p)| p[3] > 40).map(|(i, _)| i % 300).collect();
+        (columns.len(), columns.into_iter().max().unwrap_or(0))
+    };
+    let joined = fonts.measure("\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}", 20.0, Weight::Regular);
+    let apart: f32 = "\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}".chars().map(|c| fonts.measure(&c.to_string(), 20.0, Weight::Regular)).sum();
+    assert!(joined < apart);
+    assert!(ink("\u{0645}\u{0631}\u{062D}\u{0628}\u{0627}", 280.0).0 > 20);
+    let (_, right) = ink(&"\u{0645}\u{0631}\u{062D}\u{0628}\u{0627} ".repeat(20), 100.0);
+    assert!(right <= 100);
 }

@@ -1,10 +1,13 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::sync::mpsc::{channel, Receiver};
 use std::time::Instant;
 
 use tiny_skia::Pixmap;
-use windows::core::PCWSTR;
-use windows::Win32::Foundation::{COLORREF, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM};
+use windows::core::{w, PCWSTR};
+use windows::Win32::Foundation::{
+    GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM,
+};
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
     AC_SRC_ALPHA, AC_SRC_OVER, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, BLENDFUNCTION,
@@ -12,36 +15,42 @@ use windows::Win32::Graphics::Gdi::{
 };
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Controls::WM_MOUSELEAVE;
-use windows::Win32::UI::HiDpi::GetDpiForWindow;
+use windows::Win32::System::Ole::{IDropTarget, OleInitialize, RegisterDragDrop, RevokeDragDrop};
+use windows::Win32::System::Threading::CreateMutexW;
+use windows::Win32::UI::HiDpi::{
+    GetDpiForWindow, SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
+};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     RegisterHotKey, TrackMouseEvent, UnregisterHotKey, HOT_KEY_MODIFIERS, MOD_ALT, MOD_WIN,
     TME_LEAVE, TRACKMOUSEEVENT,
 };
 use windows::Win32::UI::Shell::{
-    DragAcceptFiles, DragFinish, DragQueryFileW, Shell_NotifyIconW, HDROP, NIF_ICON, NIF_MESSAGE,
-    NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu, DestroyWindow,
-    DispatchMessageW, GetCursorPos, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, KillTimer,
+    DispatchMessageW, GetCursorPos, GetForegroundWindow, GetMessageW, GetSystemMetrics, GetWindowLongPtrW, KillTimer,
     LoadCursorW, LoadIconW, PostQuitMessage, RegisterClassW, SetForegroundWindow, SetTimer,
     SetWindowLongPtrW, SetWindowPos, ShowWindow, TrackPopupMenu, TranslateMessage,
     UpdateLayeredWindow, CW_USEDEFAULT, GWLP_USERDATA, HWND_TOPMOST, IDC_ARROW, IDI_APPLICATION,
     MF_CHECKED, MF_SEPARATOR, MF_STRING, MSG, SM_CXSCREEN, SWP_NOACTIVATE, SWP_NOSIZE,
     SWP_NOZORDER, SW_HIDE, SW_SHOWNOACTIVATE, TPM_BOTTOMALIGN, TPM_LEFTALIGN, ULW_ALPHA, WM_APP,
-    WM_CHAR, WM_DESTROY, WM_DROPFILES, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEHWHEEL,
+    WM_CHAR, WM_DESTROY, WM_DPICHANGED, WM_HOTKEY, WM_KEYDOWN, WM_LBUTTONDOWN, WM_MOUSEHWHEEL,
     WM_MOUSEMOVE, WM_MOUSEWHEEL, WM_RBUTTONUP, WM_TIMER, WNDCLASSW, WS_EX_LAYERED,
     WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-use crate::core::calendar::{shift_month, unix_ms_to_utc_parts, YearMonth};
-use crate::core::collections::{classify_drop, DropAction};
+use crate::core::calendar::{shift_month, DateTimeParts, YearMonth};
+use crate::core::collections::DropAction;
 use crate::core::island::{Face, IslandState, PassingItem};
-use crate::core::tokens::Page;
+use crate::core::tokens::{Page, UtilityWidget};
 use crate::core::tuck::{is_video_app, Tuck, TuckAnim, TuckCue};
 use crate::platform::config::AppConfig;
+use crate::platform::win32_drop::{DropEvent, IslandDropTarget};
+use crate::platform::win32_notifications::{FeedEvent, NotificationFeed};
+use crate::platform::win32_probe::SystemProbe;
 use crate::platform::win32_system::{
-    control_media, is_autostart_enabled, is_dark_theme, is_fullscreen_active, now_unix_ms,
+    control_media, is_autostart_enabled, is_dark_theme, is_fullscreen_active, local_time_parts, now_unix_ms,
     open_shell_target, perform_session_action, poll_battery, poll_keyboard_label, poll_media,
     poll_volume, press_toggle, read_clipboard_text, seek_media_us, set_brightness_percent,
     set_volume, switch_keyboard_layout, toggle_autostart, toggle_mute, write_clipboard_text,
@@ -54,6 +63,10 @@ const TIMER_POLL: usize = 2;
 const TIMER_WAKE: usize = 3;
 const HOTKEY_TOGGLE: i32 = 1;
 const WM_TRAY: u32 = WM_APP + 1;
+const WM_DROP: u32 = WM_APP + 2;
+const WAVE_TIMER_MS: u32 = 33;
+const PROBE_EVERY_MS: i64 = 4_000;
+const SEEK_SETTLE_MS: i64 = 1_500;
 
 const MENU_TOGGLE: usize = 1001;
 const MENU_AUTOSTART: usize = 1002;
@@ -81,13 +94,21 @@ struct AppRuntime {
     tracking_leave: bool,
     scale: f32,
     dirty: bool,
+    feed: NotificationFeed,
+    probe: SystemProbe,
+    controls_shown: bool,
+    probed_at_ms: i64,
+    seeked_at_ms: i64,
+    drawn_minute: Option<DateTimeParts>,
+    paused_media_expired: bool,
+    drops: Receiver<DropEvent>,
+    typing_over: Option<HWND>,
 }
 
 impl AppRuntime {
-    fn new(hwnd: HWND) -> Self {
+    fn new(hwnd: HWND, drops: Receiver<DropEvent>) -> Self {
         let cfg = AppConfig::load();
-        let now_ms = now_unix_ms();
-        let dt = unix_ms_to_utc_parts(now_ms);
+        let dt = local_time_parts();
         let mut state = IslandState::default();
         state.enable_tuck = cfg.enable_tuck;
         state.clock_24h = cfg.clock_24h;
@@ -124,7 +145,101 @@ impl AppRuntime {
             tracking_leave: false,
             scale,
             dirty: true,
+            feed: NotificationFeed::start(),
+            probe: SystemProbe::default(),
+            controls_shown: false,
+            probed_at_ms: 0,
+            seeked_at_ms: 0,
+            drawn_minute: None,
+            paused_media_expired: false,
+            drops,
+            typing_over: None,
         }
+    }
+
+    fn face_shows_controls(&self) -> bool {
+        matches!(self.state.face(), Face::Page { page: Page::Home, floor: 1 })
+    }
+
+    fn wants_typing(&self) -> bool {
+        self.state.open_page == Some(Page::Utility) && self.state.utility == UtilityWidget::Todo
+    }
+
+    fn take_keyboard(&mut self) {
+        unsafe {
+            if self.wants_typing() {
+                let front = GetForegroundWindow();
+                if front != self.hwnd {
+                    if self.typing_over.is_none() {
+                        self.typing_over = Some(front);
+                    }
+                    let _ = SetForegroundWindow(self.hwnd);
+                }
+            }
+        }
+    }
+
+    fn give_keyboard_back(&mut self) {
+        if self.wants_typing() {
+            return;
+        }
+        if let Some(previous) = self.typing_over.take() {
+            unsafe {
+                if GetForegroundWindow() == self.hwnd {
+                    let _ = SetForegroundWindow(previous);
+                }
+            }
+        }
+    }
+
+    fn sync_probe(&mut self, now_ms: i64) {
+        let shown = self.face_shows_controls();
+        let opened = shown && !self.controls_shown;
+        self.controls_shown = shown;
+        if opened || (shown && now_ms - self.probed_at_ms >= PROBE_EVERY_MS) {
+            self.probed_at_ms = now_ms;
+            self.probe.request(opened);
+        }
+        if let Some(found) = self.probe.take() {
+            found.apply(&mut self.state.system);
+            self.dirty = true;
+        }
+    }
+
+    fn read_feed(&mut self, now_ms: i64) {
+        for event in self.feed.drain() {
+            match event {
+                FeedEvent::Arrived { item, fresh } if fresh && !self.state.fullscreen => {
+                    self.state.push_notification(item, now_ms)
+                }
+                FeedEvent::Arrived { item, .. } => self.state.list_notification(item),
+                FeedEvent::Gone(id) => self.state.dismiss_notification(&id),
+            }
+            self.dirty = true;
+        }
+    }
+
+    fn read_drops(&mut self) {
+        while let Ok(event) = self.drops.try_recv() {
+            match event {
+                DropEvent::Over(action) => self.state.drag = action,
+                DropEvent::Dropped(action) => {
+                    self.state.drag = None;
+                    match action {
+                        DropAction::PinApp { path, .. } => {
+                            self.state.pin_app(&path);
+                            self.save_config();
+                            self.state.open_page(Page::Apps, 0, true);
+                        }
+                        DropAction::OpenLink { uri, .. } | DropAction::SearchWeb { uri, .. } => {
+                            open_shell_target(&uri)
+                        }
+                    }
+                }
+            }
+        }
+        self.sync_timers(now_unix_ms());
+        self.render();
     }
 
     fn save_config(&self) {
@@ -165,7 +280,12 @@ impl AppRuntime {
     fn sync_timers(&mut self, now_ms: i64) {
         let face = self.state.face();
         let tuck_active = self.state.enable_tuck && !self.state.fullscreen && face.is_tuck_host();
-        let wanted_tuck_ms = if !tuck_active {
+        let wave_needed = !self.state.fullscreen
+            && matches!(face, Face::CompactMedia | Face::Split)
+            && self.state.media.as_ref().is_some_and(|m| m.playing);
+        let wanted_tuck_ms = if wave_needed {
+            WAVE_TIMER_MS
+        } else if !tuck_active {
             0
         } else if self.tuck.is_calm() {
             66
@@ -183,9 +303,6 @@ impl AppRuntime {
             self.tuck_timer_ms = wanted_tuck_ms;
         }
 
-        let wave_needed = !self.state.fullscreen
-            && matches!(face, Face::CompactMedia | Face::Split)
-            && self.state.media.as_ref().is_some_and(|m| m.playing);
         self.audio_wave.set_running(wave_needed);
 
         unsafe {
@@ -199,6 +316,7 @@ impl AppRuntime {
 
     fn poll_system(&mut self) {
         let now_ms = now_unix_ms();
+        self.read_feed(now_ms);
         let fs_now = is_fullscreen_active(self.hwnd);
         if fs_now != self.state.fullscreen {
             self.state.fullscreen = fs_now;
@@ -248,10 +366,19 @@ impl AppRuntime {
             }
         }
         let media = poll_media(now_ms);
-        if self.state.media.as_ref().map(|m| (&m.title, m.playing)) != media.as_ref().map(|m| (&m.title, m.playing)) {
+        let same_song = self.state.media.as_ref().map(|m| (&m.title, m.playing))
+            == media.as_ref().map(|m| (&m.title, m.playing));
+        let expired = self.state.media.is_none() && media.as_ref().is_some_and(|m| !m.playing);
+        if !same_song && !(expired && self.paused_media_expired) {
             self.state.set_media(media, now_ms);
             self.dirty = true;
+        } else if let (Some(shown), Some(found)) = (&mut self.state.media, media) {
+            if now_ms - self.seeked_at_ms >= SEEK_SETTLE_MS {
+                *shown = found;
+            }
+            self.dirty |= shown.playing && self.state.open_page == Some(Page::Media);
         }
+        let had_media = self.state.media.is_some();
         if self.state.open_page == Some(Page::Utility) && self.state.utility == crate::core::tokens::UtilityWidget::Clipboard {
             if let Some(clip) = read_clipboard_text() {
                 if self.state.record_clip(&clip) {
@@ -260,6 +387,9 @@ impl AppRuntime {
             }
         }
         self.state.settle(now_ms);
+        self.paused_media_expired = self.state.media.is_none() && (had_media || self.paused_media_expired);
+        self.sync_probe(now_ms);
+        self.dirty |= self.state.open_page.is_some() && self.drawn_minute != Some(local_time_parts());
         self.sync_tuck_cue();
         self.sync_timers(now_ms);
         if self.dirty {
@@ -273,7 +403,9 @@ impl AppRuntime {
         }
         self.dirty = false;
         let now_ms = now_unix_ms();
-        let dt = unix_ms_to_utc_parts(now_ms);
+        let dt = local_time_parts();
+        self.drawn_minute = Some(dt);
+        self.give_keyboard_back();
         let (log_w, log_h) = Renderer::surface_logical_size(&self.state);
         let pw = (log_w * self.scale).ceil().max(1.0) as u32;
         let ph = (log_h * self.scale).ceil().max(1.0) as u32;
@@ -299,7 +431,10 @@ impl AppRuntime {
     fn handle_click(&mut self, lx: f32, ly: f32) {
         let now_ms = now_unix_ms();
         let matched = self.hits.iter().rev().find(|z| z.rect.contains(lx, ly)).cloned();
-        let Some(zone) = matched else { return };
+        let Some(zone) = matched else {
+            self.take_keyboard();
+            return;
+        };
         match zone.action {
             HitAction::TogglePill => self.state.toggle(),
             HitAction::DismissPassing => self.state.dismiss_passing(),
@@ -308,7 +443,7 @@ impl AppRuntime {
             HitAction::PrevMonth => self.shown_month = shift_month(self.shown_month, -1),
             HitAction::NextMonth => self.shown_month = shift_month(self.shown_month, 1),
             HitAction::TodayMonth => {
-                let dt = unix_ms_to_utc_parts(now_ms);
+                let dt = local_time_parts();
                 self.shown_month = YearMonth { year: dt.year, month: dt.month };
             }
             HitAction::LaunchApp(path) => {
@@ -342,24 +477,40 @@ impl AppRuntime {
                 set_brightness_percent(frac);
                 self.state.system.brightness = frac;
             }
-            HitAction::PressToggle(id) => press_toggle(&mut self.state.system, id),
+            HitAction::PressToggle(id) => {
+                press_toggle(&mut self.state.system, id);
+                self.probed_at_ms = now_ms;
+            }
             HitAction::MediaPrev => control_media("previous"),
             HitAction::MediaToggle => control_media("toggle"),
             HitAction::MediaNext => control_media("next"),
             HitAction::MediaSkip(secs) => {
-                if let Some(m) = &self.state.media {
-                    let next = (m.current_position_us(now_ms) + secs as i64 * 1_000_000).max(0);
+                if let Some(m) = &mut self.state.media {
+                    let next = (m.current_position_us(now_ms) + secs as i64 * 1_000_000).clamp(0, m.length_us);
                     seek_media_us(next);
+                    m.position_us = next;
+                    m.sampled_at_ms = now_ms;
+                    self.seeked_at_ms = now_ms;
                 }
             }
             HitAction::MediaSeek(_) => {
-                if let Some(m) = &self.state.media {
+                if let Some(m) = &mut self.state.media {
                     let frac = ((lx - zone.rect.x) / zone.rect.w.max(1.0)).clamp(0.0, 1.0);
-                    seek_media_us((m.length_us as f32 * frac) as i64);
+                    let next = (m.length_us as f64 * frac as f64) as i64;
+                    seek_media_us(next);
+                    m.position_us = next;
+                    m.sampled_at_ms = now_ms;
+                    self.seeked_at_ms = now_ms;
                 }
             }
-            HitAction::DismissNotification(id) => self.state.dismiss_notification(&id),
-            HitAction::ClearNotifications => self.state.clear_notifications(),
+            HitAction::DismissNotification(id) => {
+                self.feed.dismiss(&id);
+                self.state.dismiss_notification(&id);
+            }
+            HitAction::ClearNotifications => {
+                self.feed.clear();
+                self.state.clear_notifications();
+            }
             HitAction::TimerStart(mins) => self.state.start_timer(mins, now_ms),
             HitAction::TimerPauseResume => self.state.pause_or_resume_timer(now_ms),
             HitAction::TimerAdd(mins) => self.state.add_timer_minutes(mins, now_ms),
@@ -391,6 +542,8 @@ impl AppRuntime {
                 self.save_config();
             }
         }
+        self.take_keyboard();
+        self.sync_probe(now_ms);
         self.sync_tuck_cue();
         self.sync_timers(now_ms);
         self.render();
@@ -519,6 +672,15 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_DROP => {
+            app.read_drops();
+            LRESULT(0)
+        }
+        WM_DPICHANGED => {
+            app.scale = GetDpiForWindow(hwnd).max(96) as f32 / 96.0;
+            app.render();
+            LRESULT(0)
+        }
         WM_HOTKEY => {
             if wparam.0 as i32 == HOTKEY_TOGGLE {
                 app.state.toggle();
@@ -559,9 +721,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
             if app.state.open_page == Some(Page::Home) {
                 app.state.set_floor(if delta < 0 { 1 } else { 0 });
+                app.take_keyboard();
+                app.sync_probe(now_ms);
                 app.render();
             } else if app.state.open_page.is_some() {
                 app.state.step_page(if delta < 0 { 1 } else { -1 });
+                app.take_keyboard();
+                app.sync_probe(now_ms);
                 app.render();
             }
             LRESULT(0)
@@ -570,6 +736,8 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             let delta = ((wparam.0 >> 16) & 0xFFFF) as i16;
             if app.state.open_page.is_some() {
                 app.state.step_page(if delta > 0 { 1 } else { -1 });
+                app.take_keyboard();
+                app.sync_probe(now_ms);
                 app.render();
             }
             LRESULT(0)
@@ -596,6 +764,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                 let code = wparam.0 as u32;
                 if code == 13 {
                     let text = std::mem::take(&mut app.state.todo_input);
+                    app.state.pinned = false;
                     if app.state.add_todo(&text) {
                         app.save_config();
                     }
@@ -605,37 +774,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
                     app.render();
                 } else if let Some(ch) = char::from_u32(code) {
                     if !ch.is_control() && app.state.todo_input.len() < 120 {
+                        app.state.pinned = true;
                         app.state.todo_input.push(ch);
                         app.render();
                     }
                 }
-            }
-            LRESULT(0)
-        }
-        WM_DROPFILES => {
-            let hdrop = HDROP(wparam.0 as *mut _);
-            let count = DragQueryFileW(hdrop, 0xFFFF_FFFF, None);
-            let mut paths = Vec::new();
-            for i in 0..count {
-                let len = DragQueryFileW(hdrop, i, None);
-                let mut buf = vec![0u16; len as usize + 1];
-                DragQueryFileW(hdrop, i, Some(&mut buf));
-                let s = String::from_utf16_lossy(&buf[..len as usize]);
-                paths.push(s);
-            }
-            DragFinish(hdrop);
-            if let Some(action) = classify_drop(&paths, "") {
-                match action {
-                    DropAction::PinApp { path, .. } => {
-                        app.state.pin_app(&path);
-                        app.save_config();
-                        app.state.open_page(Page::Apps, 0, true);
-                    }
-                    DropAction::OpenLink { uri, .. } | DropAction::SearchWeb { uri, .. } => {
-                        open_shell_target(&uri);
-                    }
-                }
-                app.render();
             }
             LRESULT(0)
         }
@@ -651,6 +794,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             LRESULT(0)
         }
         WM_DESTROY => {
+            let _ = RevokeDragDrop(hwnd);
             let _ = KillTimer(hwnd, TIMER_TUCK);
             let _ = KillTimer(hwnd, TIMER_POLL);
             let _ = KillTimer(hwnd, TIMER_WAKE);
@@ -664,6 +808,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 
 pub fn run_event_loop() -> Result<(), String> {
     unsafe {
+        let _single = CreateMutexW(None, false, w!("Local\\TuckIslandWindow")).map_err(|e| e.to_string())?;
+        if GetLastError() == ERROR_ALREADY_EXISTS {
+            return Ok(());
+        }
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        OleInitialize(None).map_err(|e| e.to_string())?;
         let hinst: HINSTANCE = GetModuleHandleW(None).map_err(|e| e.to_string())?.into();
         let class_name = wide_null("TuckIslandWindow");
         let wc = WNDCLASSW {
@@ -692,7 +842,9 @@ pub fn run_event_loop() -> Result<(), String> {
         )
         .map_err(|e| e.to_string())?;
 
-        DragAcceptFiles(hwnd, true);
+        let (drop_tx, drops) = channel();
+        let drop_target: IDropTarget = IslandDropTarget { hwnd, message: WM_DROP, events: drop_tx }.into();
+        let _ = RegisterDragDrop(hwnd, &drop_target);
         let _ = RegisterHotKey(hwnd, HOTKEY_TOGGLE, HOT_KEY_MODIFIERS(MOD_WIN.0 | MOD_ALT.0), b'I' as u32);
 
         let mut nid = NOTIFYICONDATAW {
@@ -709,7 +861,7 @@ pub fn run_event_loop() -> Result<(), String> {
         }
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
 
-        let mut runtime = Box::new(AppRuntime::new(hwnd));
+        let mut runtime = Box::new(AppRuntime::new(hwnd, drops));
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &mut *runtime as *mut AppRuntime as isize);
 
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);

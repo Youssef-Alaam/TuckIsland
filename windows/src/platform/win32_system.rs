@@ -1,5 +1,6 @@
 use std::ffi::OsStr;
 use std::os::windows::ffi::OsStrExt;
+use std::os::windows::process::CommandExt;
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -24,7 +25,7 @@ use windows::Win32::System::DataExchange::{
     CloseClipboard, EmptyClipboard, GetClipboardData, OpenClipboard, SetClipboardData,
 };
 use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalUnlock, GMEM_MOVEABLE};
-use windows::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+use windows::Win32::System::Power::{GetSystemPowerStatus, SetSuspendState, SYSTEM_POWER_STATUS};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegGetValueW, RegSetValueExW, HKEY,
     HKEY_CURRENT_USER, KEY_SET_VALUE, REG_DWORD, REG_OPTION_NON_VOLATILE, REG_SZ, RRF_RT_REG_DWORD,
@@ -33,22 +34,30 @@ use windows::Win32::System::Registry::{
 use windows::Win32::System::Shutdown::{
     ExitWindowsEx, LockWorkStation, EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER,
 };
+use windows::Win32::System::SystemInformation::GetLocalTime;
 use windows::Win32::UI::Input::KeyboardAndMouse::GetKeyboardLayout;
 use windows::Win32::UI::Shell::{
     SHQueryUserNotificationState, ShellExecuteW, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    GetForegroundWindow, GetWindowRect, SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG,
+    GetClassNameW, GetForegroundWindow, GetWindowRect, GetWindowThreadProcessId, MessageBoxW,
+    SendMessageTimeoutW, HWND_BROADCAST, IDOK, MB_DEFBUTTON2, MB_ICONWARNING, MB_OKCANCEL,
+    MB_SETFOREGROUND, MB_TOPMOST, SMTO_ABORTIFHUNG,
     SW_SHOWNORMAL, WM_INPUTLANGCHANGEREQUEST, WM_SETTINGCHANGE,
 };
 
+use crate::core::calendar::DateTimeParts;
 use crate::core::island::{MediaInfo, SystemSnapshot};
 use crate::core::spectrum::Spectrum;
 use crate::core::tokens::WAVE_REST;
 
 const CF_UNICODETEXT_U32: u32 = 13;
 
-fn wide_null(s: &str) -> Vec<u16> {
+pub const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const HKL_NEXT: isize = 1;
+const SHELL_DESKTOP_CLASSES: [&str; 2] = ["Progman", "WorkerW"];
+
+pub fn wide_null(s: &str) -> Vec<u16> {
     OsStr::new(s).encode_wide().chain(std::iter::once(0)).collect()
 }
 
@@ -59,6 +68,25 @@ pub fn now_unix_ms() -> i64 {
         .unwrap_or(0)
 }
 
+pub fn local_time_parts() -> DateTimeParts {
+    let now = unsafe { GetLocalTime() };
+    DateTimeParts {
+        year: now.wYear as i32,
+        month: now.wMonth as u32,
+        day: now.wDay as u32,
+        weekday: now.wDayOfWeek as u32,
+        hour: now.wHour as u32,
+        minute: now.wMinute as u32,
+    }
+}
+
+fn is_desktop(hwnd: HWND) -> bool {
+    let mut name = [0u16; 32];
+    let len = unsafe { GetClassNameW(hwnd, &mut name) }.max(0) as usize;
+    let name = String::from_utf16_lossy(&name[..len]);
+    SHELL_DESKTOP_CLASSES.contains(&name.as_str())
+}
+
 pub fn is_fullscreen_active(self_hwnd: HWND) -> bool {
     unsafe {
         if let Ok(state) = SHQueryUserNotificationState() {
@@ -67,7 +95,7 @@ pub fn is_fullscreen_active(self_hwnd: HWND) -> bool {
             }
         }
         let fg = GetForegroundWindow();
-        if fg.0.is_null() || fg == self_hwnd {
+        if fg.0.is_null() || fg == self_hwnd || is_desktop(fg) {
             return false;
         }
         let mut wrect = RECT::default();
@@ -101,7 +129,7 @@ pub fn poll_battery() -> (Option<u8>, bool) {
 
 pub fn poll_keyboard_label() -> String {
     unsafe {
-        let hkl = GetKeyboardLayout(0);
+        let hkl = GetKeyboardLayout(GetWindowThreadProcessId(GetForegroundWindow(), None));
         let lang_id = (hkl.0 as usize) & 0x3FF;
         match lang_id {
             0x09 => "EN",
@@ -127,8 +155,8 @@ pub fn switch_keyboard_layout() {
             let _ = SendMessageTimeoutW(
                 fg,
                 WM_INPUTLANGCHANGEREQUEST,
-                WPARAM(2),
-                LPARAM(0),
+                WPARAM(0),
+                LPARAM(HKL_NEXT),
                 SMTO_ABORTIFHUNG,
                 200,
                 None,
@@ -244,21 +272,28 @@ pub fn open_shell_target(target: &str) {
     }
 }
 
+fn confirmed(question: &str) -> bool {
+    let text = wide_null(question);
+    let caption = wide_null("Tuck Island");
+    let flags = MB_OKCANCEL | MB_ICONWARNING | MB_DEFBUTTON2 | MB_TOPMOST | MB_SETFOREGROUND;
+    unsafe { MessageBoxW(HWND::default(), PCWSTR(text.as_ptr()), PCWSTR(caption.as_ptr()), flags) == IDOK }
+}
+
+fn run_shutdown(mode: &str) {
+    let _ = Command::new("shutdown.exe").args([mode, "/t", "0"]).creation_flags(CREATE_NO_WINDOW).spawn();
+}
+
 pub fn perform_session_action(action: &str) {
     match action {
         "screenshot" => open_shell_target("ms-screenclip:"),
         "settings" => open_shell_target("ms-settings:"),
         "lock" => unsafe { let _ = LockWorkStation(); },
         "suspend" => {
-            let _ = Command::new("rundll32.exe").args(["powrprof.dll,SetSuspendState", "0,1,0"]).spawn();
+            thread::spawn(|| unsafe { SetSuspendState(false, false, false) });
         }
-        "logout" => unsafe { let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER); },
-        "restart" => {
-            let _ = Command::new("shutdown.exe").args(["/r", "/t", "0"]).spawn();
-        }
-        "powerOff" => {
-            let _ = Command::new("shutdown.exe").args(["/s", "/t", "0"]).spawn();
-        }
+        "logout" if confirmed("Log out now? Unsaved work will be lost.") => unsafe { let _ = ExitWindowsEx(EWX_LOGOFF, SHTDN_REASON_MAJOR_OTHER); },
+        "restart" if confirmed("Restart now? Unsaved work will be lost.") => run_shutdown("/r"),
+        "powerOff" if confirmed("Shut down now? Unsaved work will be lost.") => run_shutdown("/s"),
         _ => {}
     }
 }
@@ -342,7 +377,8 @@ pub fn set_brightness_percent(ratio: f32) {
     let pct = (ratio.clamp(0.05, 1.0) * 100.0).round() as u32;
     let script = format!("(Get-WmiObject -Namespace root/WMI -Class WmiMonitorBrightnessMethods).WmiSetBrightness(1,{pct})");
     let _ = Command::new("powershell.exe")
-        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+        .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+        .creation_flags(CREATE_NO_WINDOW)
         .spawn();
 }
 
@@ -353,7 +389,7 @@ pub fn press_toggle(system: &mut SystemSnapshot, tile_id: &str) {
                 if let Some(t) = system.tiles.iter_mut().find(|t| t.id == "wifi") {
                     t.active = on;
                     t.icon = if on { "wifi" } else { "wifi-off" };
-                    t.detail = if on { "Connected".into() } else { "Off".into() };
+                    t.detail = if on { "On".into() } else { "Off".into() };
                 }
             }
         }
