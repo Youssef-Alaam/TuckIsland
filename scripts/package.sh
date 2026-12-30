@@ -58,10 +58,7 @@ if [[ ! -f "$ZIP" ]]; then
   exit 1
 fi
 
-(
-  cd "$ROOT/extension"
-  zip -q "$ZIP" schemas/gschemas.compiled
-)
+zip -q -d "$ZIP" schemas/gschemas.compiled >/dev/null 2>&1 || true
 
 LISTING="$(unzip -Z1 "$ZIP")"
 
@@ -69,7 +66,7 @@ REQUIRED=(
   metadata.json
   extension.js
   stylesheet.css
-  schemas/gschemas.compiled
+  schemas/org.gnome.shell.extensions.tuck-island.gschema.xml
   core/island.js
   core/pins.js
   core/spring.js

@@ -1,7 +1,7 @@
 {
   "uuid": "tuck-island@amir-azzam.github.io",
   "name": "Tuck Island (Dynamic Island)",
-  "description": "Dynamic Island for GNOME Shell with Tuck the gnome companion, live notification popups, media controls, quick settings, calendar, apps, and utilities.",
+  "description": "Dynamic Island for GNOME Shell with Tuck the gnome companion, live notification popups, media controls, quick settings, calendar, apps, timer, to-do list, and optional clipboard history.",
   "shell-version": ["46", "47", "48", "49"],
   "url": "https://github.com/amir-azzam/TuckIsland",
   "settings-schema": "org.gnome.shell.extensions.tuck-island"
