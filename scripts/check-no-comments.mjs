@@ -5,8 +5,8 @@ import { dirname, extname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), '..');
-const TARGETS = ['extension', 'plasma', 'tests', 'scripts'];
-const EXTENSIONS = new Set(['.js', '.mjs', '.qml', '.css', '.xml', '.svg', '.sh']);
+const TARGETS = ['extension', 'plasma', 'windows', 'tests', 'scripts'];
+const EXTENSIONS = new Set(['.js', '.mjs', '.qml', '.rs', '.css', '.xml', '.svg', '.sh']);
 
 function lineAt(text, index) {
     let line = 1;
@@ -27,7 +27,7 @@ function walk(dir, files) {
     }
     entries.sort();
     for (const entry of entries) {
-        if (entry === '.git' || entry === 'node_modules')
+        if (entry === '.git' || entry === 'node_modules' || entry === 'target')
             continue;
         const full = join(dir, entry);
         let stats;
@@ -457,6 +457,81 @@ function scanSh(text, file, violations) {
     }
 }
 
+function scanRs(text, file, violations) {
+    let i = 0;
+    let line = 1;
+    const len = text.length;
+    const advance = (count = 1) => {
+        for (let k = 0; k < count && i < len; k++) {
+            if (text[i] === '\n')
+                line++;
+            i++;
+        }
+    };
+    while (i < len) {
+        const ch = text[i];
+        if (ch === '\n') {
+            line++;
+            i++;
+            continue;
+        }
+        if (ch === '/' && text[i + 1] === '/') {
+            violations.push(`${file}:${line}: forbidden Rust line comment`);
+            while (i < len && text[i] !== '\n')
+                advance();
+            continue;
+        }
+        if (ch === '/' && text[i + 1] === '*') {
+            violations.push(`${file}:${line}: forbidden Rust block comment`);
+            advance(2);
+            let depth = 1;
+            while (i < len && depth > 0) {
+                if (text[i] === '/' && text[i + 1] === '*') {
+                    depth++;
+                    advance(2);
+                } else if (text[i] === '*' && text[i + 1] === '/') {
+                    depth--;
+                    advance(2);
+                } else {
+                    advance();
+                }
+            }
+            continue;
+        }
+        if (ch === '"') {
+            advance();
+            while (i < len) {
+                if (text[i] === '\\') {
+                    advance(2);
+                    continue;
+                }
+                const cur = text[i];
+                advance();
+                if (cur === '"')
+                    break;
+            }
+            continue;
+        }
+        if (ch === '\'') {
+            if (text[i + 1] === '\\') {
+                advance(2);
+                while (i < len && text[i] !== '\'' && text[i] !== '\n')
+                    advance();
+                if (text[i] === '\'')
+                    advance();
+                continue;
+            }
+            if (text[i + 2] === '\'') {
+                advance(3);
+                continue;
+            }
+            advance();
+            continue;
+        }
+        advance();
+    }
+}
+
 const files = [];
 for (const target of TARGETS)
     walk(join(ROOT, target), files);
@@ -475,6 +550,8 @@ for (const file of files) {
     const extension = extname(file);
     if (extension === '.js' || extension === '.mjs' || extension === '.qml')
         scanJs(text, rel, violations);
+    else if (extension === '.rs')
+        scanRs(text, rel, violations);
     else if (extension === '.css')
         scanCss(text, rel, violations);
     else if (extension === '.xml' || extension === '.svg')

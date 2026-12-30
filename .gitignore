@@ -1,5 +1,6 @@
 extension/schemas/gschemas.compiled
 dist/
+windows/target/
 /core.[0-9]*
 *.log
 artifacts/screenshots/*-result.json

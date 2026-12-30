@@ -82,3 +82,19 @@ jobs:
           XDG_DATA_HOME="$TMP_XDG" kpackagetool6 -t Plasma/Applet --show io.github.amir_azzam.tuckisland
           QML_BIN="$(command -v qml6 || command -v qml || echo /usr/lib64/qt6/bin/qml)"
           QT_QPA_PLATFORM=offscreen "$QML_BIN" scripts/plasma-test.qml
+
+  windows-rust:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run Rust core tests on Windows
+        run: cargo test --manifest-path windows/Cargo.toml
+      - name: Build release tuck-island.exe
+        run: cargo build --release --manifest-path windows/Cargo.toml
+      - name: Upload tuck-island.exe artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: tuck-island-windows-x86_64
+          path: windows/target/release/tuck-island.exe

@@ -1,8 +1,8 @@
 # Tuck Island
 
-A Dynamic Island for **GNOME Shell 46–49** and **KDE Plasma 6** that puts Tuck the gnome companion, live notification popups, media controls, quick settings, and a focus timer in a pure black pill at the top center of your screen.
+A Dynamic Island for **GNOME Shell 46–49**, **KDE Plasma 6**, and **Windows 11/10 (Pure Native Rust)** that puts Tuck the gnome companion, live notification popups, media controls, quick settings, and a focus timer in a pure black pill at the top center of your screen.
 
-GNOME Shell 46–49 (Wayland) & KDE Plasma 6 (Wayland & X11) on Red Hat, Debian, and Arch families (Windows port planned). [GPL-3.0-or-later](LICENSE)
+GNOME Shell 46–49 (Wayland), KDE Plasma 6 (Wayland & X11), and Windows 11/10 (pure Win32 + `tiny-skia`, zero WebView2, 0% GPU). [GPL-3.0-or-later](LICENSE)
 
 https://github.com/user-attachments/assets/f50bbdcd-cf1a-4ef3-8497-1587671ba27c
 
@@ -76,6 +76,24 @@ bash scripts/uninstall-plasma.sh
 ```
 
 </details>
+
+## Install on Windows 11 / 10 (Pure Native Rust)
+
+Tuck Island for Windows is a standalone native Rust binary (`windows/`) built directly on Win32, WinRT, and `tiny-skia` — **no WebView2, no Electron, 0% GPU usage, ~5 MB RAM, and 0% idle CPU**.
+
+- **Zero GPU process**: software-rasterized `tiny-skia` bitmaps pushed via `UpdateLayeredWindow` only when pixels change.
+- **Native integrations**: SMTC media controls, WASAPI output loopback audio wave (never touches the microphone), master volume & brightness sliders, fullscreen auto-hide (`0%` CPU in games/videos), drag-and-drop apps & links, system tray menu, `Win + Alt + I` global hotkey, and optional **Start with Windows**.
+
+Build from source on Windows (requires Rust):
+
+```powershell
+git clone https://github.com/amir-azzam/TuckIsland.git
+cd TuckIsland\windows
+cargo build --release
+.\target\release\tuck-island.exe
+```
+
+GitHub Actions (`windows-latest`) also compiles `tuck-island.exe` automatically on every push to `main` as a downloadable artifact (`tuck-island-windows-x86_64`).
 
 ## Using the island
 
