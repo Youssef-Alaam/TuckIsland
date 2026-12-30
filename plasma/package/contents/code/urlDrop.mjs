@@ -81,6 +81,29 @@ function isBareDomain(text) {
     return /^www\./i.test(name) || rest !== '' || TOP_LEVEL.test(suffix) && !FILE_SUFFIX.test(suffix);
 }
 
+function wellFormed(text) {
+    if (typeof text.toWellFormed === 'function')
+        return text.toWellFormed();
+    let out = '';
+    for (let i = 0; i < text.length; i++) {
+        const code = text.charCodeAt(i);
+        if (code >= 0xD800 && code <= 0xDBFF) {
+            const next = i + 1 < text.length ? text.charCodeAt(i + 1) : 0;
+            if (next >= 0xDC00 && next <= 0xDFFF) {
+                out += text[i] + text[i + 1];
+                i++;
+            } else {
+                out += '\uFFFD';
+            }
+        } else if (code >= 0xDC00 && code <= 0xDFFF) {
+            out += '\uFFFD';
+        } else {
+            out += text[i];
+        }
+    }
+    return out;
+}
+
 function readText(raw) {
     const text = raw.replace(HIDDEN, '').replace(/\s+/g, ' ').trim();
     if (/^https?:/i.test(text))
@@ -90,7 +113,7 @@ function readText(raw) {
     if (text === '' || UNSAFE_SCHEME.test(text) || ANY_SCHEME.test(text) || LOCAL_PATH.test(text)
         || ADDRESS.test(text) || MARKUP.test(text))
         return null;
-    const query = [...text].slice(0, MAX_QUERY_POINTS).join('').trim().toWellFormed();
+    const query = wellFormed([...text].slice(0, MAX_QUERY_POINTS).join('').trim());
     return { action: 'search', uri: SEARCH + encodeURIComponent(query), label: query };
 }
 
