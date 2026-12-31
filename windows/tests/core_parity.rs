@@ -328,3 +328,50 @@ fn updater_semver_release_and_sha256_verification() {
         Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
     );
 }
+
+#[test]
+fn entering_a_task_after_the_mouse_left_closes_the_card() {
+    let mut s = IslandState::default();
+    s.hover_enter(0);
+    s.settle(1_000);
+    s.open_page(Page::Utility, 0, false);
+    s.type_todo('a');
+    s.hover_leave(2_000);
+    s.settle(10_000);
+    assert!(s.open_page.is_some());
+    assert!(s.submit_todo(10_000));
+    s.settle(20_000);
+    assert_eq!(s.open_page, None);
+}
+
+#[test]
+fn entering_a_task_keeps_a_clicked_card_pinned() {
+    let mut s = IslandState::default();
+    s.open_page(Page::Utility, 0, true);
+    s.type_todo('a');
+    assert!(s.submit_todo(0));
+    s.hover_leave(1_000);
+    s.settle(20_000);
+    assert_eq!(s.open_page, Some(Page::Utility));
+}
+
+#[cfg(windows)]
+#[test]
+fn do_not_disturb_stops_popups() {
+    use tuck_island::platform::win32_notifications::pops_up;
+    use windows::UI::Notifications::ToastNotificationMode;
+    assert!(pops_up(false, ToastNotificationMode::Unrestricted));
+    assert!(!pops_up(false, ToastNotificationMode::PriorityOnly));
+    assert!(!pops_up(false, ToastNotificationMode::AlarmsOnly));
+    assert!(!pops_up(true, ToastNotificationMode::Unrestricted));
+}
+
+#[cfg(windows)]
+#[test]
+fn a_paused_feed_reads_nothing_and_returns_without_popups() {
+    use tuck_island::platform::win32_notifications::may_read;
+    let mut first = false;
+    assert!(may_read(false, &mut first) && !first);
+    assert!(!may_read(true, &mut first));
+    assert!(may_read(false, &mut first) && first);
+}
