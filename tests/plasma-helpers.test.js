@@ -107,7 +107,7 @@ test('helpers format time, calendar headers, battery glyphs, and video players',
     assert(parseJsonArray('[{"id":"1"}]').length === 1 && parseJsonArray('bad').length === 0, 'json parser');
 });
 
-test('paintTuck draws all 8 animations cleanly on Canvas2D context', () => {
+test('paintTuck draws all 11 animations cleanly on Canvas2D context', () => {
     const tuck = createTuck();
     for (const anim of TUCK_ANIMS) {
         tuck.follow(anim, { held: false, restart: true });
@@ -118,6 +118,31 @@ test('paintTuck draws all 8 animations cleanly on Canvas2D context', () => {
         const ctx = makeFakeCtx();
         paintTuck(ctx, tuck, anim === 'listen' ? 160 : 128);
         assert(ctx.calls > 50, `expected draw calls for ${anim}, got ${ctx.calls}`);
+    }
+});
+
+test('paintTuck never nests a clip and never passes a broken number', () => {
+    const ctx = makeFakeCtx();
+    const saved = [];
+    let clipped = false;
+    ctx.save = () => saved.push(clipped);
+    ctx.restore = () => {
+        clipped = saved.pop();
+    };
+    ctx.clip = () => {
+        assert(!clipped, 'clip inside a clip');
+        clipped = true;
+    };
+    for (const name of ['moveTo', 'lineTo', 'bezierCurveTo', 'quadraticCurveTo', 'arc', 'rect', 'translate', 'rotate', 'scale'])
+        ctx[name] = (...values) => assert(values.every(value => Number.isFinite(value)), `${name}(${values})`);
+    for (const anim of TUCK_ANIMS) {
+        const tuck = createTuck();
+        tuck.follow(anim, { held: false, restart: true });
+        for (let i = 0; i < 130; i++) {
+            tuck.advance(0.06);
+            paintTuck(ctx, tuck, 128);
+            assert(saved.length === 0 && !clipped, `${anim} left state behind`);
+        }
     }
 });
 

@@ -125,6 +125,7 @@ impl AppRuntime {
         let dpi = unsafe { GetDpiForWindow(hwnd) };
         let scale = if dpi > 0 { dpi as f32 / 96.0 } else { 1.0 };
         let mut tuck = Tuck::new();
+        tuck.set_today(dt.month, dt.day);
         if let Some(anim) = cfg.tuck_override {
             tuck.follow(Some(TuckCue::Fixed(anim)), false, true);
         } else {
@@ -257,6 +258,8 @@ impl AppRuntime {
     }
 
     fn sync_tuck_cue(&mut self) {
+        let today = local_time_parts();
+        self.tuck.set_today(today.month, today.day);
         let face = self.state.face();
         let cue = if let Some(anim) = self.tuck_override {
             Some(TuckCue::Fixed(anim))

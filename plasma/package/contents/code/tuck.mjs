@@ -6,12 +6,17 @@ export const FLOOR = 25.8;
 export const RIM = 27.5;
 export const RUNNER = 24;
 export const KNOB = Object.freeze([LAMP - 4.9, 14]);
+export const MUZZLE = 6.4;
+export const WAND = 10;
 export const TUCK_STAGE = Object.freeze({ width: 148, height: 28, drop: 42 });
 
 export const TUCK_ANIMS = Object.freeze([
-    'sleep', 'listen', 'read', 'dance', 'smile', 'wink', 'knock', 'sneak',
+    'sleep', 'listen', 'read', 'dance', 'smile', 'wink', 'knock', 'sneak', 'popper', 'sparkler', 'firework',
 ]);
 export const TUCK_IDLE_CYCLE = Object.freeze(['smile', 'wink', 'knock', 'sneak', 'dance', 'sleep']);
+export const TUCK_NEW_YEAR_CYCLE = Object.freeze([
+    'smile', 'popper', 'wink', 'sparkler', 'knock', 'firework', 'sneak', 'dance', 'sleep',
+]);
 
 const STEP = 1 / 240;
 const MAX_CATCH_UP = 0.1;
@@ -27,6 +32,11 @@ const NOTES = [1, 1.75, 2.5, 3.5, 4.25, 5, 6, 6.75];
 const SNORES = [1.7, 2.7, 5.3, 6.3, 8.9, 9.9];
 const PAGE_TURNS = [7.5, 9.65];
 const HEAVES = [CHAIR_AWAY, 35, 15, 0, 0];
+const BANG = 1.52;
+const LAST_POP = 4.62;
+const EMBER_EVERY = 0.065;
+const FLIGHT = 0.58;
+const ROCKETS = [[0.62, 84, 12.6], [2.02, 52, 13], [3.42, 91, 12.2], [3.7, 63, 13.4], [3.98, 37, 12.4]];
 
 const CHANNELS = Object.freeze({
     x: [0, 3.2, 0.7], y: [0, 5, 0.62], rot: [0, 3.4, 0.8], tilt: [0, 3.2, 0.5],
@@ -43,6 +53,7 @@ const CHANNELS = Object.freeze({
     lamp: [0, 3.4, 0.8], lit: [0, 13, 0.9], pull: [0, 9, 0.45], reach: [0, 4.6, 0.9], haul: [0, 6, 0.95],
     book: [0, 7, 0.8], open: [0, 4.2, 0.62], bx: [9, 5, 0.8], by: [-1, 5, 0.8], hold: [0, 5, 0.9],
     phones: [0, 3, 0.62],
+    popper: [0, 5.5, 0.62], cord: [0, 9, 0.9], wand: [0, 5.5, 0.7], blaze: [0, 7, 0.5], aim: [-2.6, 6, 0.7],
 });
 const KEYS = Object.freeze(Object.keys(CHANNELS));
 
@@ -78,6 +89,13 @@ export function tuckCue(face) {
     if (!face.media?.playing)
         return 'sleep';
     return isVideoMedia(face.media) ? 'read' : 'listen';
+}
+
+export function tuckIdleCycle(now = new Date()) {
+    const month = now.getMonth();
+    const day = now.getDate();
+    const newYear = month === 11 && day >= 29 || month === 0 && day <= 5;
+    return newYear ? TUCK_NEW_YEAR_CYCLE : TUCK_IDLE_CYCLE;
 }
 
 function breathe(t, r) {
@@ -484,6 +502,170 @@ function sneak(t, r) {
     r.blink(2.62, 5.72, 5.9, 7.5, 8.36);
 }
 
+function popper(t, r) {
+    if (within(t, 0.12, 5.95))
+        r.to('popper', 1.12);
+    if (t < 0.55) {
+        r.set({ gx: -0.75, gy: 0.35, mc: 0.7, lx: -11.2, ly: -4, bL: -0.6, bR: -0.6 });
+    } else if (t < 0.98) {
+        r.set({ gx: 0.1, bL: -1.3, bR: -0.2, mc: 1, mx: 0.7, blush: 0.6, s: 1.03 });
+    } else if (t < BANG) {
+        const strain = smooth(t, 0.98, 1.44);
+        r.set({ x: 1.3, tilt: 0.05 + 0.13 * strain, s: 1 - 0.17 * strain }, 5, 0.8);
+        r.set({ eL: 0, eR: 0, cL: -0.8, cR: -0.8, bL: 1.1, bR: 1.1, mc: -0.35, mw: 0.75, blush: 0.75 });
+        r.kick = Math.sin(t * 46) * 0.35 * strain;
+    }
+    if (within(t, 0.42, BANG)) {
+        const strain = smooth(t, 0.98, 1.44);
+        r.to('cord', 1);
+        r.set({ hold: 1, lx: -11.2, ly: -4, rx: 2 + 3 * strain, ry: -1.9 }, 8, 0.85);
+    }
+    if (r.hit(BANG)) {
+        const [x, y] = r.tip(MUZZLE);
+        r.emit('confetti', x, y, 3.4);
+        r.emit('pop', x, y, 0.26);
+        r.bump('x', 20);
+        r.bump('s', 1.5);
+        r.bump('pdy', 20);
+        r.bump('prot', 0.05);
+        r.bump('aim', 9);
+    }
+    if (within(t, BANG, BANG + 0.3)) {
+        r.set({ y: -2.7, s: 1.04, tilt: 0.1 }, 6, 0.7);
+        r.set({ eL: 1.3, eR: 1.3, mw: 1, mo: 0.7, bL: -0.7, bR: -0.7, lx: -13.4, ly: -6 });
+        r.set({ rx: 11, ry: -8.6 }, 13, 0.7);
+    }
+    if (within(t, BANG + 0.3, 3.72)) {
+        const beat = (t - BANG - 0.3) / 0.46;
+        const phase = beat % 1;
+        const side = Math.floor(beat) % 2 ? 1 : -1;
+        r.to('y', -11.6 * phase * (1 - phase), 12, 0.8);
+        r.to('s', phase < 0.18 ? 0.84 : phase < 0.55 ? 1.07 : 1.01, 7, 0.5);
+        r.set({ eL: 0, eR: 0, cL: 1.1, cR: 1.1, mc: 1.1, mo: 0.78, mw: 1.15, blush: 1 });
+        r.set({ tilt: side * 0.09, x: side * 0.9 });
+        r.set({ lx: -13.6, ly: -7, rx: 11 + side * 0.9, ry: -11 }, 7, 0.7);
+    }
+    if (within(t, 3.72, LAST_POP)) {
+        const shake = within(t, 4.1, 4.4) ? Math.sin(t * 40) * 0.8 : 0;
+        r.set({ gx: -1, gy: 0.05, tilt: -0.13, mc: 0.2, mw: 0.55, bL: -1.1, bR: 0.3, ly: -3.4, aim: -1.95, s: 0.97 });
+        r.to('lx', -12 + shake, 9, 0.8);
+    }
+    if (r.hit(LAST_POP)) {
+        const [x, y] = r.tip(MUZZLE);
+        r.emit('confetti', x, y, 2, 1);
+        r.bump('pdy', 9);
+        r.bump('s', 1);
+    }
+    if (within(t, LAST_POP, 4.98)) {
+        r.set({
+            x: 0.8, tilt: 0.07, eL: 1.4, eR: 1.4, bL: -0.9, bR: -0.9, mw: 0.42, mo: 0.42, lx: -12, ly: -4, aim: -2.1,
+            rx: 11.2, ry: -8.8, gx: -0.5,
+        }, 9, 0.7);
+        r.to('y', -1, 7, 0.8);
+    }
+    if (within(t, 4.98, 6.25)) {
+        r.set({ eL: 0, eR: 0, cL: 1.1, cR: 1.1, mc: 1.15, mw: 1.2, mo: t < 5.8 ? 0.6 : 0, blush: 1, tilt: -0.05 });
+        r.to('s', 0.97 + 0.035 * Math.sin(t * 25), 8, 0.6);
+        r.set({ rx: 5, ry: -1.9 });
+    }
+    if (t >= 6.25)
+        r.set({ mc: 1, blush: 0.7 });
+    r.blink(0.5, 3.8, 6.6);
+}
+
+function sparkler(t, r) {
+    const burning = within(t, 0.9, 5.5);
+    if (within(t, 0.1, 6.2))
+        r.to('wand', 1);
+    if (t < 0.9) {
+        r.set({ lx: -12.8, ly: -7.6, aim: -2.5, gx: -0.85, gy: -0.1, bL: -0.8, bR: -0.8, mc: 0.6 });
+        if (t > 0.62)
+            r.set({ s: 0.92, eL: 0.7, eR: 0.7, mw: 0.7 });
+    }
+    if (r.hit(0.9)) {
+        r.bump('s', 3);
+        r.bump('pdy', 7);
+    }
+    if (burning) {
+        const flourish = within(t, 3.3, 4.7);
+        const sweep = flourish ? Math.sin((t - 3.3) * TAU * 1.43) : -Math.cos((t - 0.9) * TAU * 0.625);
+        const angle = -2.77 + 0.47 * sweep;
+        r.to('blaze', 1);
+        r.set({ lx: -7.9 + 7 * Math.cos(angle), ly: -4.9 + 7 * Math.sin(angle), aim: angle }, 9, 0.85);
+        r.set({ x: 1.6 - 0.9 * sweep, tilt: 0.075 * sweep, s: 1.01 + 0.02 * Math.sin(t * 5) }, 3, 0.8);
+        r.set({ gx: -0.8, gy: -0.15 - 0.55 * sweep, mc: 1.05, mw: 1.1, blush: 0.95, bL: -1, bR: -0.8, hatK: 170 });
+        r.set({ eL: 1.14, eR: 1.14, rx: 9.8, ry: -4.4 - 0.8 * sweep });
+        if (t < 1.35)
+            r.set({ eL: 1.35, eR: 1.35, mw: 0.5, mo: 0.36, bL: -1.8, bR: -1.8, rx: 10.8, ry: -8 });
+        if (flourish) {
+            r.set({ eL: 0, eR: 0, cL: 1.1, cR: 1.1, mo: 0.72, mw: 1.2, rx: 10.9, ry: -10.6 - 0.9 * sweep });
+            r.to('y', -0.9 - 0.9 * Math.cos((t - 3.3) * TAU * 1.43), 7, 0.8);
+        }
+        if (t > 1 && r.hit(Math.floor(t / EMBER_EVERY) * EMBER_EVERY)) {
+            const [x, y] = r.tip(WAND);
+            r.emit('ember', x, y, 0.72, Math.floor(t / EMBER_EVERY));
+        }
+    }
+    if (within(t, 5.5, 6.2)) {
+        r.set({ lx: -13, ly: -6.6, aim: -2.75, gx: -0.85, gy: 0, mc: 0.15, mw: 0.5, bL: -0.9, bR: 0.4, tilt: -0.06 });
+    }
+    if (t >= 6.2)
+        r.set({ eL: t < 7 ? 0 : 1, eR: t < 7 ? 0 : 1, cL: 1.1, cR: 1.1, mc: 1.1, mw: 1.1, blush: 0.9, tilt: 0.05 });
+    r.blink(0.5, 2.2, 5.9);
+}
+
+function firework(t, r) {
+    let sky = null;
+    let burst = 0;
+    ROCKETS.forEach(([at, x, y], n) => {
+        if (r.hit(at))
+            r.emit('rocket', x, y, FLIGHT, n);
+        if (r.hit(at + FLIGHT)) {
+            r.emit('bloom', x, y, 1.7, n);
+            r.bump('s', 1);
+            r.bump('pdy', 8);
+            r.bump('prot', n % 2 ? 0.02 : -0.02);
+        }
+        if (t >= at)
+            sky = x;
+        if (t >= at + FLIGHT)
+            burst = at + FLIGHT;
+    });
+    const finale = within(t, 4, 5.9);
+    if (sky === null) {
+        r.set({ gx: -0.8, gy: 0.2, eL: 1.1, eR: 1.1, bL: -0.7, bR: 0.2, mc: 0.4, tilt: 0.04 });
+    } else if (t < 5.9) {
+        const lit = burst > 0 && t < burst + 0.95;
+        r.set({ gx: clamp((sky - HOME) / 48, -1, -0.5), gy: -0.85, tilt: -0.1, bL: -0.8, bR: -0.8, x: 0.8 });
+        if (lit || finale) {
+            r.set({ eL: 1.22, eR: 1.22, mc: 1.1, mo: 0.62, mw: 1.05, blush: 0.95, hatK: 190 });
+            r.set({ lx: -12.2, ly: -10.4, rx: 11.4, ry: -11.2 }, 8, 0.6);
+            r.set({ ls: 1.08, rs: 1.08 });
+            if (t < burst + 0.3 && !finale)
+                r.set({ y: -2.5, s: 1.05 }, 6, 0.7);
+        } else {
+            r.set({ eL: 1.12, eR: 1.12, mw: 0.42, mo: 0.26, s: 0.93, blush: 0.6 });
+            r.set({ lx: -7.6, ly: -4.6, rx: 7.6, ry: -4.6 });
+        }
+    }
+    if (finale) {
+        const beat = (t - 4) / 0.475;
+        const phase = beat % 1;
+        const side = Math.floor(beat) % 2 ? 1 : -1;
+        r.to('y', -11.6 * phase * (1 - phase), 12, 0.8);
+        r.to('s', phase < 0.18 ? 0.84 : phase < 0.55 ? 1.06 : 1.01, 7, 0.5);
+        r.set({ tilt: side * 0.09 - 0.03, lx: -12 + side * 0.8, rx: 11.2 + side * 0.8, bL: 0, bR: 0 }, 6, 0.7);
+        if (t > 4.95)
+            r.set({ eL: 0, eR: 0, cL: 1.1, cR: 1.1, mo: 0.8, mw: 1.15 });
+    }
+    if (t >= 5.9) {
+        r.set({ mc: 1.1, mw: 1.1, blush: 1, tilt: 0.06 * Math.sin((t - 5.9) * 4) });
+        if (t < 6.75)
+            r.set({ eL: 0, eR: 0, cL: 1.1, cR: 1.1, lx: -7.6, ly: -4.4, rx: 7.6, ry: -4.4 });
+    }
+    r.blink(0.4, 1.96, 6.95);
+}
+
 const CLIPS = Object.freeze({
     breathe: { duration: 5, key: 1, run: breathe },
     listen: { duration: 8, key: 3.06, hold: [1.5, 7.5], run: listen },
@@ -494,10 +676,14 @@ const CLIPS = Object.freeze({
     wink: { duration: 4.6, key: 1.32, run: wink },
     knock: { duration: 6.8, key: 0.98, run: knock },
     sneak: { duration: 9.2, key: 4.1, run: sneak },
+    popper: { duration: 7, key: 2.42, run: popper },
+    sparkler: { duration: 7.6, key: 2.5, run: sparkler },
+    firework: { duration: 7.4, key: 4.72, run: firework },
 });
 
 class Tuck {
-    constructor() {
+    constructor(today) {
+        this.today = today;
         this.cue = null;
         this.held = false;
         this.turn = 0;
@@ -624,6 +810,12 @@ class Tuck {
         ];
     }
 
+    tip(length) {
+        const [x, y] = this.at(this.v('lx'), this.v('ly'));
+        const angle = this.v('rot') + this.v('tilt') + this.v('rock') * this.v('sit') + this.v('aim');
+        return [x + length * Math.cos(angle), y + length * Math.sin(angle)];
+    }
+
     step(dt) {
         const clip = CLIPS[this.name];
         this.dt = dt;
@@ -657,8 +849,9 @@ class Tuck {
         if (this.cue !== 'idle') {
             this.t -= duration;
         } else if (this.name === 'breathe') {
-            this.turn = (this.turn + 1) % TUCK_IDLE_CYCLE.length;
-            this.play(TUCK_IDLE_CYCLE[this.turn]);
+            const cycle = tuckIdleCycle(this.today());
+            this.turn = (this.turn + 1) % cycle.length;
+            this.play(cycle[this.turn]);
         } else {
             this.play('breathe');
         }
@@ -701,6 +894,6 @@ class Tuck {
     }
 }
 
-export function createTuck() {
-    return new Tuck();
+export function createTuck({ today = () => new Date() } = {}) {
+    return new Tuck(today);
 }

@@ -5,7 +5,8 @@ use tuck_island::core::format::{format_clock_duration, relative_time};
 use tuck_island::core::island::{Face, IslandState, MediaInfo, NotificationItem, PassingItem};
 use tuck_island::core::spectrum::Spectrum;
 use tuck_island::core::tokens::{Page, UtilityWidget};
-use tuck_island::core::tuck::{is_video_app, Chan, Tuck, TuckAnim, TuckCue};
+use tuck_island::core::tuck::{is_video_app, Chan, FxKind, Tuck, TuckAnim, TuckCue};
+use tuck_island::render::tuck_art::paint_tuck;
 use tuck_island::render::ui::{FrameContext, Renderer};
 
 #[test]
@@ -42,7 +43,7 @@ fn island_state_machine_transitions() {
 }
 
 #[test]
-fn tuck_all_eight_animations_stay_finite_and_sneak_peeks() {
+fn tuck_all_eleven_animations_stay_finite_and_sneak_peeks() {
     let mut tuck = Tuck::new();
     for anim in TuckAnim::ALL {
         tuck.reset();
@@ -59,6 +60,79 @@ fn tuck_all_eight_animations_stay_finite_and_sneak_peeks() {
     assert!(tuck.is_peeking());
     assert!(is_video_app("vlc.exe", "Movie.mkv", 0));
     assert!(!is_video_app("Spotify.exe", "Song.mp3", 180_000_000));
+}
+
+#[test]
+fn tuck_new_year_clips_stay_in_the_pill_and_put_props_away() {
+    for (anim, seconds, kind) in [
+        (TuckAnim::Popper, 7.0, FxKind::Confetti),
+        (TuckAnim::Sparkler, 7.6, FxKind::Ember),
+        (TuckAnim::Firework, 7.4, FxKind::Bloom),
+    ] {
+        assert_eq!(TuckAnim::from_name(anim.name()), Some(anim));
+        assert!(TuckAnim::ALL.contains(&anim));
+        let mut tuck = Tuck::new();
+        tuck.follow(Some(TuckCue::Fixed(anim)), false, true);
+        let mut launched = false;
+        for _ in 0..((seconds - 0.1) * 60.0) as usize {
+            tuck.advance(1.0 / 60.0);
+            launched |= tuck.fx.iter().any(|fx| fx.kind == kind);
+            assert!(!tuck.is_peeking(), "{} left the pill at {}", anim.name(), tuck.t);
+            assert!(tuck.fx.len() <= 16);
+            for channel in [Chan::X, Chan::Y, Chan::S, Chan::Aim, Chan::Popper, Chan::Wand, Chan::Blaze] {
+                assert!(tuck.v(channel).is_finite() && tuck.v(channel).abs() < 60.0);
+            }
+        }
+        assert!(launched, "{} launched nothing", anim.name());
+        for channel in [Chan::Popper, Chan::Wand, Chan::Blaze] {
+            assert!(tuck.v(channel).abs() < 0.02, "{} kept a prop", anim.name());
+        }
+    }
+}
+
+#[test]
+fn tuck_idle_adds_the_new_year_clips_from_dec_29_to_jan_5() {
+    for (month, day) in [(12, 29), (12, 31), (1, 1), (1, 5)] {
+        assert_eq!(TuckAnim::idle_cycle(month, day), &TuckAnim::NEW_YEAR_CYCLE);
+    }
+    for (month, day) in [(12, 28), (1, 6), (1, 29), (11, 30), (7, 1)] {
+        assert_eq!(TuckAnim::idle_cycle(month, day), &TuckAnim::IDLE_CYCLE);
+    }
+    for (month, day, cycle) in [(6, 15, &TuckAnim::IDLE_CYCLE[..]), (12, 31, &TuckAnim::NEW_YEAR_CYCLE[..])] {
+        let mut tuck = Tuck::new();
+        tuck.set_today(month, day);
+        tuck.follow(Some(TuckCue::Idle), true, true);
+        let mut order = vec![tuck.anim];
+        for _ in 0..125 * 60 {
+            tuck.advance(1.0 / 60.0);
+            if order.last() != Some(&tuck.anim) {
+                order.push(tuck.anim);
+            }
+        }
+        let played: Vec<TuckAnim> = order.into_iter().filter(|anim| *anim != TuckAnim::Breathe).collect();
+        assert_eq!(&played[..cycle.len()], cycle);
+    }
+}
+
+#[test]
+fn tuck_new_year_effects_paint_only_inside_the_pill() {
+    for (anim, key) in [(TuckAnim::Popper, 2.4), (TuckAnim::Sparkler, 2.5), (TuckAnim::Firework, 4.7)] {
+        let mut tuck = Tuck::new();
+        tuck.follow(Some(TuckCue::Fixed(anim)), false, true);
+        tuck.advance_total(key);
+        let mut pm = Pixmap::new(280, 100).unwrap();
+        paint_tuck(&mut pm, &tuck, 6.0, 6.0, 128.0, 2.0);
+        let mut sky = 0;
+        for (i, pixel) in pm.pixels().iter().enumerate() {
+            let (x, y) = (i % 280, i / 280);
+            if !(12..268).contains(&x) || !(12..68).contains(&y) {
+                assert_eq!(pixel.alpha(), 0, "{} painted outside at {x},{y}", anim.name());
+            } else if x < 180 && pixel.alpha() > 0 {
+                sky += 1;
+            }
+        }
+        assert!(sky > 100, "{} painted {sky} pixels beside Tuck", anim.name());
+    }
 }
 
 #[test]

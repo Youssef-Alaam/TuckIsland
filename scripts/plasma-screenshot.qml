@@ -24,6 +24,9 @@ Window {
         { name: "10-notifications-card", mode: "card", page: "notifications", floor: 0 },
         { name: "11-utility-timer", mode: "card", page: "utility", floor: 0 },
         { name: "12-apps-shelf", mode: "card", page: "apps", floor: 0 },
+        { name: "13-tuck-popper", mode: "pill", face: { tag: "idle" }, tuck: "popper", advance: 2.42 },
+        { name: "14-tuck-sparkler", mode: "pill", face: { tag: "idle" }, tuck: "sparkler", advance: 2.5 },
+        { name: "15-tuck-firework", mode: "pill", face: { tag: "idle" }, tuck: "firework", advance: 4.72 },
     ]
 
     Rectangle {

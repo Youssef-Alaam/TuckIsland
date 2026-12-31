@@ -189,7 +189,7 @@ SF Pro is optional and isn't bundled. If your license permits, download it from 
 
 ## Performance
 
-Tuck redraws his small area up to 30 times a second while he is on the idle or music pill, and about 15 times a second while he sleeps or rests. The timer stops when a card, popup, menu, the overview or a fullscreen window takes over, when the screen locks, and when animations are off. Turn off **Tuck companion** in Preferences and the idle island has no periodic timer at all. Desktop events and visible time changes drive every other update. One `parec` process runs while media plays and the wave is visible. It stops when you pause, open a card, enter fullscreen, lock the screen, disable animations, or disable the extension.
+Tuck redraws his small area up to 30 times a second while he is on the idle or music pill, and about 15 times a second while he sleeps or rests. The timer stops when a card, popup, menu, the overview or a fullscreen window takes over, when the screen locks, and when animations are off. From December 29 to January 5 his idle routine also plays a party popper, a sparkler and fireworks. Turn off **Tuck companion** in Preferences and the idle island has no periodic timer at all. Desktop events and visible time changes drive every other update. One `parec` process runs while media plays and the wave is visible. It stops when you pause, open a card, enter fullscreen, lock the screen, disable animations, or disable the extension.
 
 ## D-Bus control
 
@@ -220,6 +220,9 @@ bash scripts/islandctl.sh pin remove org.gnome.Nautilus.desktop
 bash scripts/islandctl.sh timer start 25
 bash scripts/islandctl.sh timer stop
 bash scripts/islandctl.sh tuck sneak
+bash scripts/islandctl.sh tuck popper
+bash scripts/islandctl.sh tuck sparkler
+bash scripts/islandctl.sh tuck firework
 bash scripts/islandctl.sh tuck auto
 bash scripts/islandctl.sh signal '{"tag":"level","icon":"audio-volume-high-symbolic","label":"Volume","value":0.5,"maxLevel":1}'
 bash scripts/islandctl.sh gesture '{"tag":"toggle"}'

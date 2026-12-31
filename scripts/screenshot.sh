@@ -91,7 +91,7 @@ case "$SUITE" in
     ;;
   tuck)
     EXPECTED=(
-      26-tuck-{sleep,listen,read,dance,smile,wink,knock,sneak}
+      26-tuck-{sleep,listen,read,dance,smile,wink,knock,sneak,popper,sparkler,firework}
       26b-tuck-reduced-motion 26c-tuck-music 26d-tuck-video 26e-tuck-paused
     )
     ;;

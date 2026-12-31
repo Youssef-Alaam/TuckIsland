@@ -9,6 +9,7 @@ import { postNotifications } from './probe-fixtures.js';
 const STAGE_CROP = { width: 320, height: 76 };
 const MOMENTS = {
     sleep: 4200, listen: 3060, read: 6300, dance: 720, smile: 2250, wink: 1320, knock: 980, sneak: 4100,
+    popper: 2420, sparkler: 2500, firework: 4720,
 };
 const UNDER_PILL = 44;
 

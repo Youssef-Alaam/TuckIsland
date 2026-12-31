@@ -1,5 +1,5 @@
 import {
-    CHAIR, clamp, FLOOR, HOME, KNOB, LAMP, mix, RIM, RUNNER, smooth, TAU, TUCK_STAGE,
+    CHAIR, clamp, FLOOR, HOME, KNOB, LAMP, mix, MUZZLE, RIM, RUNNER, smooth, TAU, TUCK_STAGE, WAND,
 } from './tuck.mjs';
 
 const { width: WIDTH, height: HEIGHT, drop: DROP } = TUCK_STAGE;
@@ -13,6 +13,11 @@ const TAIL_RADII = [4.2, 3.6, 2.5, 1.4];
 const CHAIR_GONE = 52;
 const LIGHT_LAYERS = 6;
 const COVER_PANELS = 4;
+const POPPER_TAIL = -3;
+const CONFETTI = 30;
+const SPECK = 0.24;
+const BLOOM_RADIUS = 9;
+const TIP_SPARKS = 7;
 
 const hex = value => [1, 3, 5].map(at => parseInt(value.slice(at, at + 2), 16));
 const palette = colors => Object.freeze(Object.keys(colors).reduce((map, name) => {
@@ -169,7 +174,9 @@ class Pen {
 }
 
 const warmth = r => clamp(r.v('lit'), 0, 1);
-const glowOnBody = r => clamp(r.v('lit') * r.v('sit'), 0, 1);
+const blazing = r => clamp(r.v('blaze'), 0, 1.25);
+const glowOnBody = r => clamp(Math.max(r.v('lit') * r.v('sit'), r.v('blaze') * 0.45), 0, 1);
+const scatter = (i, step) => i * step % 1;
 const heading = r => r.v('tilt') + r.v('rock') * r.v('sit');
 
 function ride(pen, r, share) {
@@ -239,7 +246,9 @@ function drawEye(pen, r, side, x, y, squeeze) {
     pen.begin().ellipse(x, y, width, 2.1 * Math.min(openness, 1.28)).fill(C.ink);
     if (openness > 0.75) {
         const upright = Math.cos(r.v('rot'));
-        pen.begin().circle(x + 0.5 * upright * squeeze, y - 0.8 * upright * openness, 0.58).fill(C.white);
+        const glint = clamp(r.v('blaze'), 0, 1);
+        pen.begin().circle(x + 0.5 * upright * squeeze - 0.75 * glint, y - 0.8 * upright * openness, 0.58 + 0.2 * glint)
+            .fill(tone(C.white, C.moonLit, glint));
     }
 }
 
@@ -629,6 +638,91 @@ function drawBook(pen, r) {
     });
 }
 
+function starPath(pen, x, y, points, outer, inner, angle) {
+    for (let i = 0; i < points * 2; i++) {
+        const radius = i % 2 ? inner : outer;
+        const turn = angle + Math.PI * i / points;
+        const px = x + Math.cos(turn) * radius;
+        const py = y + Math.sin(turn) * radius;
+        if (i)
+            pen.line(px, py);
+        else
+            pen.move(px, py);
+    }
+    return pen.close();
+}
+
+function inHand(pen, r, size, draw) {
+    const [x, y] = r.at(r.v('lx'), r.v('ly'));
+    pen.scoped(() => {
+        pen.translate(x, y);
+        pen.rotate(r.v('rot') + heading(r) + r.v('aim'));
+        pen.scale(size, size);
+        draw();
+    });
+}
+
+function drawPopper(pen, r) {
+    const size = clamp(r.v('popper'), 0, 1.25);
+    if (size < 0.05)
+        return;
+    const half = x => mix(0.9, 3.3, (x - POPPER_TAIL) / (MUZZLE - POPPER_TAIL));
+    const slab = (from, to, top, bottom) => pen.begin()
+        .move(from, half(from) * top).line(to, half(to) * top)
+        .line(to, half(to) * bottom).line(from, half(from) * bottom).close();
+    const stripe = (from, to) => pen.begin()
+        .move(from, -half(from)).line(to, -half(to))
+        .line(to + 0.9, half(to + 0.9)).line(from + 0.9, half(from + 0.9)).close();
+    const cord = clamp(r.v('cord'), 0, 1);
+    const angle = r.v('rot') + heading(r) + r.v('aim');
+    const [handX, handY] = r.at(r.v('lx'), r.v('ly'));
+    const tail = [handX + POPPER_TAIL * size * Math.cos(angle), handY + POPPER_TAIL * size * Math.sin(angle)];
+    const pulled = r.at(r.v('rx'), r.v('ry'));
+    const end = [mix(tail[0] + 0.8, pulled[0], cord), mix(tail[1] + 3.2, pulled[1], cord)];
+    const sag = 1.6 * (1 - cord);
+    pen.begin().move(...tail).quad((tail[0] + end[0]) / 2 + sag, (tail[1] + end[1]) / 2 + 0.4, ...end)
+        .stroke(C.ink, 2).stroke(C.bell, 0.8);
+    if (cord < 0.5)
+        pen.begin().circle(end[0], end[1], 0.85).fill(C.bell);
+    inHand(pen, r, size, () => {
+        slab(POPPER_TAIL, MUZZLE, -1, 1).stroke(C.ink, 2.2);
+        pen.begin().ellipse(MUZZLE, 0, 1.35, 3.6).stroke(C.ink, 2);
+        slab(POPPER_TAIL, MUZZLE, -1, 1).fill(C.tongue).stroke(C.tongue, 0.5);
+        stripe(0.7, 2).fill(C.page);
+        stripe(3.5, 4.8).fill(C.page);
+        slab(POPPER_TAIL, MUZZLE, 0.45, 1).fill(C.coverLow, 0.32);
+        pen.begin().ellipse(MUZZLE, 0, 1.35, 3.6).fill(C.bell);
+        pen.begin().ellipse(MUZZLE + 0.2, 0, 0.75, 2.7).fill(C.bellSlit);
+    });
+}
+
+function drawWand(pen, r) {
+    const size = clamp(r.v('wand'), 0, 1.1);
+    if (size < 0.05)
+        return;
+    const blaze = blazing(r);
+    inHand(pen, r, size, () => {
+        pen.bar(2.2, C.ink, -2.4, 0, WAND, 0);
+        pen.bar(0.75, C.frameLight, -2.4, 0, WAND, 0);
+        pen.bar(1.25, C.band, 5, 0, WAND - 0.2, 0);
+        pen.bar(1.25, tone(C.band, C.bell, clamp(blaze, 0, 1)), WAND - 1.6, 0, WAND - 0.2, 0);
+        if (blaze < 0.04)
+            return;
+        for (let i = 0; i < TIP_SPARKS; i++) {
+            const turn = r.t * 3.4 + i / TIP_SPARKS;
+            const phase = turn % 1;
+            const angle = (Math.floor(turn) * 0.618 + i / TIP_SPARKS) * TAU;
+            const from = (2.6 + 2.8 * phase) * blaze;
+            const to = from + 2.2 * (1 - phase) * blaze;
+            pen.bar(0.8, i % 2 ? C.moonLit : C.bell,
+                WAND + Math.cos(angle) * from, Math.sin(angle) * from, WAND + Math.cos(angle) * to, Math.sin(angle) * to);
+        }
+        const spin = Math.floor(r.t * 15) * 0.4;
+        starPath(pen.begin(), WAND, 0, 8, 3.1 * blaze, 1.25 * blaze, spin).fill(C.moonLit);
+        starPath(pen.begin(), WAND, 0, 4, 1.9 * blaze, 0.8 * blaze, spin + 0.4).fill(C.white);
+    });
+}
+
 function solveArm(r, side) {
     const key = side < 0 ? 'l' : 'r';
     const share = name => clamp(r.v(name), 0, 1);
@@ -763,6 +857,8 @@ function drawCast(pen, r, peeking) {
         drawSleeve(pen, r, right);
     if (bookInFront)
         drawBook(pen, r);
+    drawPopper(pen, r);
+    drawWand(pen, r);
     if (!peeking) {
         drawMitt(pen, r, left);
         drawMitt(pen, r, right);
@@ -810,10 +906,141 @@ function drawRing(pen, { x, y, age, life }) {
     }
 }
 
+function drawRocket(pen, { x, y, n, age, life }) {
+    const at = k => [x + (n % 2 ? -5 : 5) * (1 - k), mix(HEIGHT + 1, y, 1 - (1 - k) * (1 - k))];
+    const k = age / life;
+    const [headX, headY] = at(k);
+    pen.begin().move(...at(Math.max(0, k - 0.2))).line(headX, headY).stroke(C.bell, 0.9);
+    pen.begin().circle(headX, headY, 1).fill(C.bellHot);
+    for (const lag of [0.3, 0.42]) {
+        if (k > lag)
+            pen.begin().circle(...at(k - lag), 0.95 - lag * 1.3).fill(C.bell);
+    }
+}
+
+const BLOOMS = [
+    ['moonLit', 'tongue'], ['ridge', 'face'], ['tongue', 'moonLit'], ['bell', 'ridge'], ['ridge', 'moonLit'],
+];
+
+function drawBloom(pen, { x, y, n, age, life }) {
+    const k = age / life;
+    const [main, accent] = BLOOMS[n % BLOOMS.length].map(name => C[name]);
+    const grow = 1 - Math.pow(1 - clamp(k / 0.42, 0, 1), 3);
+    const left = 1 - smooth(k, 0.5, 1);
+    if (left < SPECK)
+        return;
+    const reach = BLOOM_RADIUS * grow;
+    const cy = y + 1.8 * k * k;
+    const style = n % 3;
+    const petals = [10, 8, 9][style];
+    for (let i = 0; i < petals; i++) {
+        const angle = TAU * i / petals - HALF_PI;
+        const c = Math.cos(angle);
+        const s = Math.sin(angle);
+        const hollow = reach * smooth(k, 0.2, 0.8) * 0.86;
+        if (style === 0) {
+            pen.bar(1.05 * left, main, x + c * hollow, cy + s * hollow, x + c * reach * 0.86, cy + s * reach * 0.86);
+            pen.begin().circle(x + c * reach, cy + s * reach, 0.95 * left).fill(accent);
+            const between = angle + Math.PI / petals;
+            pen.begin().circle(x + Math.cos(between) * reach * 0.56, cy + Math.sin(between) * reach * 0.56, 0.7 * left)
+                .fill(main);
+        } else if (style === 1) {
+            starPath(pen.begin(), x + c * reach, cy + s * reach, 4, 2 * left, 0.7 * left, age * 1.5).fill(main);
+            pen.bar(0.85 * left, accent, x + c * hollow * 0.7, cy + s * hollow * 0.7,
+                x + c * reach * 0.62, cy + s * reach * 0.62);
+        } else {
+            const droop = 4.5 * k * k;
+            const tipX = x + c * reach;
+            const tipY = cy + s * reach + droop;
+            pen.begin().move(x + c * hollow, cy + s * hollow + droop * 0.3)
+                .quad(x + c * mix(hollow, reach, 0.6), cy + s * mix(hollow, reach, 0.6) - 0.6, tipX, tipY)
+                .stroke(main, 1.1 * left);
+            pen.begin().circle(tipX, tipY, 0.9 * left).fill(accent);
+        }
+    }
+    const heart = 2.6 * (1 - smooth(k, 0.05, 0.36));
+    if (heart > 0.05)
+        starPath(pen.begin(), x, cy, 8, heart, heart * 0.45, 0).fill(C.white);
+}
+
+const PAPER = [C.tongue, C.ridge, C.moonLit, C.face, C.hat];
+
+function drawConfetti(pen, { x, y, n, age, life }) {
+    const small = n > 0;
+    const spread = 1 - Math.exp(-4.2 * age);
+    const lift = 1 - Math.exp(-5.5 * age);
+    const shrink = 1 - smooth(age / life, 0.78, 1);
+    if (shrink < SPECK)
+        return;
+    const fall = 3 * age + (small ? 4 : 1.7) * age * age;
+    for (let i = 0; i < (small ? 5 : CONFETTI); i++) {
+        const far = scatter(i + 1, 0.618034);
+        const high = scatter(i + 1, 0.754878);
+        const size = (1.12 + 0.45 * scatter(i, 0.56984)) * shrink * smooth(age, 0, 0.07);
+        const dx = small ? 5 - 15 * far : i % 8 === 7 ? 27 + 10 * far : -5 - 76 * far;
+        const px = x + dx * spread + Math.sin(age * 3.1 + i * 2) * 1.3 * lift;
+        const py = Math.min(y + (small ? -3 - 5 * high : 3 - 17 * high) * lift + fall * (0.75 + 0.5 * far), HEIGHT - 2.6);
+        const landed = py >= HEIGHT - 2.6;
+        const flip = landed ? 0.45 : 0.35 + 0.65 * Math.abs(Math.cos(age * (4 + 3 * high) + i));
+        const color = PAPER[i % PAPER.length];
+        pen.scoped(() => {
+            pen.translate(px, py);
+            pen.rotate(landed ? 0 : age * (2.6 - 5.2 * high) + i);
+            pen.scale(1, flip);
+            if (i % 3 === 0)
+                pen.begin().move(-1.15 * size, 0.9 * size).line(1.15 * size, 0.9 * size).line(0, -1.15 * size).close();
+            else if (i % 3 === 1)
+                pen.begin().circle(0, 0, 0.92 * size);
+            else
+                pen.begin().rect(-1.15 * size, -0.7 * size, 2.3 * size, 1.4 * size);
+            pen.fill(color);
+        });
+    }
+    const ribbons = small ? [[-7, -5, -2.2, 5]] : [[-24, -8, -2.75, 14], [-44, -3, -3.05, 16], [-9, -11, -2.1, 11]];
+    ribbons.forEach(([dx, dy, angle, length], i) => {
+        const drawn = length * smooth(age, 0, 0.32) * shrink;
+        if (drawn < 0.4)
+            return;
+        const turn = mix(angle, -Math.PI + 0.12 * Math.sin(age * 2.4 + i), smooth(age, 0.3, 1.5));
+        const wave = 1.7 * smooth(age, 0.03, 0.3) * shrink;
+        const cy = Math.min(y + dy * lift + fall * 0.8, HEIGHT - 4);
+        pen.scoped(() => {
+            pen.translate(x + dx * spread, cy);
+            pen.rotate(turn);
+            pen.begin();
+            for (let step = 0; step <= 28; step++) {
+                const along = step / 28;
+                const curl = along * TAU * length / 5 + age * 3;
+                const px = (along - 0.5) * drawn + Math.cos(curl) * wave * 0.75;
+                const py = Math.sin(curl) * wave;
+                if (step)
+                    pen.line(px, py);
+                else
+                    pen.move(px, py);
+            }
+            pen.stroke(PAPER[(i + (small ? 2 : 0)) % PAPER.length], 0.95);
+        });
+    });
+}
+
+function drawEmber(pen, { x, y, n, age, life }) {
+    const k = age / life;
+    const luck = scatter(n, 0.618034);
+    const flung = n % 3 === 0;
+    const size = (flung ? 2.3 : 1.6) * (1 - k * k);
+    if (size < SPECK * 2)
+        return;
+    const drift = flung ? -(16 + 20 * luck) * k * (2 - k) : (luck - 0.5) * 8 * k;
+    const sink = flung ? 13 * k * k - 7 * k : 7 * k * k - 1.2 * k;
+    starPath(pen.begin(), x + drift, y + sink, 4, size, size * 0.34, n * 0.7 + age * 2)
+        .fill(n % 2 ? C.moonLit : C.bell);
+}
+
 const SPARKS = Object.freeze({
     tick: { angles: [-2.35, -3.14, 2.35], radius: 4, color: C.face },
     click: { angles: [0.35, 1.3, 2.5], radius: 4, color: C.bellHot },
     ting: { angles: [-2.45, -3.14, 2.45], radius: 3, color: C.bellHot },
+    pop: { angles: [-1.75, -2.6, 2.8], radius: 3.4, color: C.bellHot },
 });
 
 function drawSpark(pen, r, { kind, x, y, age, life }) {
@@ -830,7 +1057,16 @@ function drawSpark(pen, r, { kind, x, y, age, life }) {
     pen.stroke(color, 1.1);
 }
 
-const DRIFTERS = Object.freeze({ note: drawNote, z: drawSnore, ring: drawRing });
+const DRIFTERS = Object.freeze({
+    note: drawNote, z: drawSnore, ring: drawRing, rocket: drawRocket, bloom: drawBloom,
+});
+const FLURRIES = Object.freeze({ confetti: drawConfetti, ember: drawEmber });
+
+function drawEffect(painters, pen, effect) {
+    const paint = painters[effect.kind];
+    if (paint)
+        paint(pen, effect);
+}
 
 function drawRim(pen) {
     pen.ctx.lineCap = 'butt';
@@ -867,7 +1103,7 @@ export function paintTuck(ctx, r, pillWidth) {
                 insidePill().clip();
                 drawLampLight(pen, r);
                 for (const effect of r.fx)
-                    DRIFTERS[effect.kind]?.(pen, effect);
+                    drawEffect(DRIFTERS, pen, effect);
             });
         }
         pen.scoped(() => {
@@ -890,11 +1126,12 @@ export function paintTuck(ctx, r, pillWidth) {
                 }
             });
         }
-        if (r.fx.some(effect => Boolean(SPARKS[effect.kind]))) {
+        if (r.fx.some(effect => Boolean(SPARKS[effect.kind] || FLURRIES[effect.kind]))) {
             pen.scoped(() => {
                 insidePill().clip();
                 jolt(pen, r);
                 for (const effect of r.fx) {
+                    drawEffect(FLURRIES, pen, effect);
                     if (SPARKS[effect.kind])
                         drawSpark(pen, r, effect);
                 }

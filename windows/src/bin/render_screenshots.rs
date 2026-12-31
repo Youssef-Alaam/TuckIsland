@@ -168,5 +168,17 @@ fn main() {
     drop_s.drag = Some(DropAction::OpenLink { uri: "https://github.com/amir-azzam/TuckIsland".into(), host: "github.com".into() });
     save_shot(&out_dir, "12-drop-link", &mut renderer, &drop_s, &tuck);
 
-    println!("windows-screenshots: captured 12 images");
+    let idle = base_state();
+    for (name, anim, seconds) in [
+        ("13-tuck-popper", TuckAnim::Popper, 2.42),
+        ("14-tuck-sparkler", TuckAnim::Sparkler, 2.5),
+        ("15-tuck-firework", TuckAnim::Firework, 4.72),
+    ] {
+        tuck.reset();
+        tuck.follow(Some(TuckCue::Fixed(anim)), false, true);
+        tuck.advance_total(seconds);
+        save_shot(&out_dir, name, &mut renderer, &idle, &tuck);
+    }
+
+    println!("windows-screenshots: captured 15 images");
 }

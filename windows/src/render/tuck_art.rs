@@ -5,8 +5,8 @@ use tiny_skia::{
 };
 
 use crate::core::tuck::{
-    clamp, mix, smooth, Chan, FxKind, Tuck, TuckFx, CHAIR, FLOOR, HOME, KNOB, LAMP, RIM, RUNNER,
-    STAGE_DROP, STAGE_HEIGHT, STAGE_WIDTH,
+    clamp, mix, smooth, Chan, FxKind, Tuck, TuckFx, CHAIR, FLOOR, HOME, KNOB, LAMP, MUZZLE, RIM, RUNNER,
+    STAGE_DROP, STAGE_HEIGHT, STAGE_WIDTH, WAND,
 };
 
 const UPPER_ARM: f32 = 3.6;
@@ -18,6 +18,13 @@ const TAIL_RADII: [f32; 4] = [4.2, 3.6, 2.5, 1.4];
 const CHAIR_GONE: f32 = 52.0;
 const LIGHT_LAYERS: usize = 6;
 const COVER_PANELS: usize = 4;
+const POPPER_TAIL: f32 = -3.0;
+const CONFETTI: i32 = 30;
+const SPECK: f32 = 0.24;
+const BLOOM_RADIUS: f32 = 9.0;
+const TIP_SPARKS: usize = 7;
+const RIBBONS: [[f32; 4]; 3] = [[-24.0, -8.0, -2.75, 14.0], [-44.0, -3.0, -3.05, 16.0], [-9.0, -11.0, -2.1, 11.0]];
+const SMALL_RIBBONS: [[f32; 4]; 1] = [[-7.0, -5.0, -2.2, 5.0]];
 
 type Rgb = [u8; 3];
 
@@ -76,6 +83,14 @@ const LEAF: Rgb = [255, 253, 246];
 const SILVER: Rgb = [203, 210, 220];
 const BAND: Rgb = [74, 79, 91];
 const BAND_LIGHT: Rgb = [163, 171, 185];
+const PAPER: [Rgb; 5] = [TONGUE, RIDGE, MOON_LIT, FACE, HAT];
+const BLOOMS: [[Rgb; 2]; 5] = [
+    [MOON_LIT, TONGUE],
+    [RIDGE, FACE],
+    [TONGUE, MOON_LIT],
+    [BELL, RIDGE],
+    [RIDGE, MOON_LIT],
+];
 
 fn tone(from: Rgb, to: Rgb, k: f32) -> Rgb {
     let a = clamp(k, 0.0, 1.0);
@@ -235,7 +250,7 @@ fn warmth(r: &Tuck) -> f32 {
 }
 
 fn glow_on_body(r: &Tuck) -> f32 {
-    clamp(r.v(Chan::Lit) * r.v(Chan::Sit), 0.0, 1.0)
+    clamp((r.v(Chan::Lit) * r.v(Chan::Sit)).max(r.v(Chan::Blaze) * 0.45), 0.0, 1.0)
 }
 
 fn heading(r: &Tuck) -> f32 {
@@ -318,8 +333,10 @@ fn draw_eye(pen: &mut Pen<'_>, r: &Tuck, side: f32, x: f32, y: f32, squeeze: f32
     }
     if openness > 0.75 {
         let upright = r.v(Chan::Rot).cos();
-        if let Some(dot) = PathBuilder::from_circle(x + 0.5 * upright * squeeze, y - 0.8 * upright * openness, 0.58) {
-            pen.fill(&dot, WHITE, 1.0);
+        let glint = clamp(r.v(Chan::Blaze), 0.0, 1.0);
+        let gx = x + 0.5 * upright * squeeze - 0.75 * glint;
+        if let Some(dot) = PathBuilder::from_circle(gx, y - 0.8 * upright * openness, 0.58 + 0.2 * glint) {
+            pen.fill(&dot, tone(WHITE, MOON_LIT, glint), 1.0);
         }
     }
 }
@@ -890,6 +907,158 @@ fn draw_book(pen: &mut Pen<'_>, r: &Tuck) {
     });
 }
 
+fn blazing(r: &Tuck) -> f32 {
+    clamp(r.v(Chan::Blaze), 0.0, 1.25)
+}
+
+fn scatter(i: i32, step: f32) -> f32 {
+    (i as f32 * step).rem_euclid(1.0)
+}
+
+fn polygon_path(points: &[[f32; 2]]) -> Option<Path> {
+    let mut pb = PathBuilder::new();
+    for (i, p) in points.iter().enumerate() {
+        if i == 0 {
+            pb.move_to(p[0], p[1]);
+        } else {
+            pb.line_to(p[0], p[1]);
+        }
+    }
+    pb.close();
+    pb.finish()
+}
+
+fn draw_star(pen: &mut Pen<'_>, center: [f32; 2], points: usize, outer: f32, inner: f32, angle: f32, rgb: Rgb) {
+    let mut pb = PathBuilder::new();
+    for i in 0..points * 2 {
+        let radius = if i % 2 != 0 { inner } else { outer };
+        let turn = angle + PI * i as f32 / points as f32;
+        let px = center[0] + turn.cos() * radius;
+        let py = center[1] + turn.sin() * radius;
+        if i == 0 {
+            pb.move_to(px, py);
+        } else {
+            pb.line_to(px, py);
+        }
+    }
+    pb.close();
+    if let Some(p) = pb.finish() {
+        pen.fill(&p, rgb, 1.0);
+    }
+}
+
+fn draw_dot(pen: &mut Pen<'_>, x: f32, y: f32, radius: f32, rgb: Rgb) {
+    if let Some(c) = PathBuilder::from_circle(x, y, radius) {
+        pen.fill(&c, rgb, 1.0);
+    }
+}
+
+fn enter_hand(pen: &mut Pen<'_>, r: &Tuck, size: f32) {
+    let [x, y] = r.at(r.v(Chan::Lx), r.v(Chan::Ly));
+    pen.translate(x, y);
+    pen.rotate(r.v(Chan::Rot) + heading(r) + r.v(Chan::Aim));
+    pen.scale(size, size);
+}
+
+fn draw_popper(pen: &mut Pen<'_>, r: &Tuck) {
+    let size = clamp(r.v(Chan::Popper), 0.0, 1.25);
+    if size < 0.05 {
+        return;
+    }
+    let half = |x: f32| mix(0.9, 3.3, (x - POPPER_TAIL) / (MUZZLE - POPPER_TAIL));
+    let slab = |from: f32, to: f32, top: f32, bottom: f32| {
+        polygon_path(&[
+            [from, half(from) * top],
+            [to, half(to) * top],
+            [to, half(to) * bottom],
+            [from, half(from) * bottom],
+        ])
+    };
+    let stripe = |from: f32, to: f32| {
+        polygon_path(&[
+            [from, -half(from)],
+            [to, -half(to)],
+            [to + 0.9, half(to + 0.9)],
+            [from + 0.9, half(from + 0.9)],
+        ])
+    };
+    let cord = clamp(r.v(Chan::Cord), 0.0, 1.0);
+    let angle = r.v(Chan::Rot) + heading(r) + r.v(Chan::Aim);
+    let hand = r.at(r.v(Chan::Lx), r.v(Chan::Ly));
+    let tail = [hand[0] + POPPER_TAIL * size * angle.cos(), hand[1] + POPPER_TAIL * size * angle.sin()];
+    let pulled = r.at(r.v(Chan::Rx), r.v(Chan::Ry));
+    let end = [mix(tail[0] + 0.8, pulled[0], cord), mix(tail[1] + 3.2, pulled[1], cord)];
+    let sag = 1.6 * (1.0 - cord);
+    let mut pb = PathBuilder::new();
+    pb.move_to(tail[0], tail[1]);
+    pb.quad_to((tail[0] + end[0]) / 2.0 + sag, (tail[1] + end[1]) / 2.0 + 0.4, end[0], end[1]);
+    if let Some(p) = pb.finish() {
+        pen.stroke(&p, INK, 2.0, 1.0);
+        pen.stroke(&p, BELL, 0.8, 1.0);
+    }
+    if cord < 0.5 {
+        draw_dot(pen, end[0], end[1], 0.85, BELL);
+    }
+    pen.scoped(|pen| {
+        enter_hand(pen, r, size);
+        let body = slab(POPPER_TAIL, MUZZLE, -1.0, 1.0);
+        let rim = ellipse_path(MUZZLE, 0.0, 1.35, 3.6, 0.0);
+        if let Some(p) = &body {
+            pen.stroke(p, INK, 2.2, 1.0);
+        }
+        if let Some(p) = &rim {
+            pen.stroke(p, INK, 2.0, 1.0);
+        }
+        if let Some(p) = &body {
+            pen.fill(p, TONGUE, 1.0);
+            pen.stroke(p, TONGUE, 0.5, 1.0);
+        }
+        for band in [stripe(0.7, 2.0), stripe(3.5, 4.8)].iter().flatten() {
+            pen.fill(band, PAGE, 1.0);
+        }
+        if let Some(p) = slab(POPPER_TAIL, MUZZLE, 0.45, 1.0) {
+            pen.fill(&p, COVER_LOW, 0.32);
+        }
+        if let Some(p) = &rim {
+            pen.fill(p, BELL, 1.0);
+        }
+        if let Some(p) = ellipse_path(MUZZLE + 0.2, 0.0, 0.75, 2.7, 0.0) {
+            pen.fill(&p, BELL_SLIT, 1.0);
+        }
+    });
+}
+
+fn draw_wand(pen: &mut Pen<'_>, r: &Tuck) {
+    let size = clamp(r.v(Chan::Wand), 0.0, 1.1);
+    if size < 0.05 {
+        return;
+    }
+    let blaze = blazing(r);
+    pen.scoped(|pen| {
+        enter_hand(pen, r, size);
+        pen.bar(2.2, INK, &[[-2.4, 0.0], [WAND, 0.0]]);
+        pen.bar(0.75, FRAME_LIGHT, &[[-2.4, 0.0], [WAND, 0.0]]);
+        pen.bar(1.25, BAND, &[[5.0, 0.0], [WAND - 0.2, 0.0]]);
+        pen.bar(1.25, tone(BAND, BELL, blaze), &[[WAND - 1.6, 0.0], [WAND - 0.2, 0.0]]);
+        if blaze < 0.04 {
+            return;
+        }
+        for i in 0..TIP_SPARKS {
+            let share = i as f32 / TIP_SPARKS as f32;
+            let turn = r.t * 3.4 + share;
+            let phase = turn.fract();
+            let (s, c) = ((turn.floor() * 0.618 + share) * TAU).sin_cos();
+            let from = (2.6 + 2.8 * phase) * blaze;
+            let to = from + 2.2 * (1.0 - phase) * blaze;
+            let rgb = if i % 2 != 0 { MOON_LIT } else { BELL };
+            pen.bar(0.8, rgb, &[[WAND + c * from, s * from], [WAND + c * to, s * to]]);
+        }
+        let spin = (r.t * 15.0).floor() * 0.4;
+        draw_star(pen, [WAND, 0.0], 8, 3.1 * blaze, 1.25 * blaze, spin, MOON_LIT);
+        draw_star(pen, [WAND, 0.0], 4, 1.9 * blaze, 0.8 * blaze, spin + 0.4, WHITE);
+    });
+}
+
 struct Arm {
     side: f32,
     grip: f32,
@@ -1065,6 +1234,8 @@ fn draw_cast(pen: &mut Pen<'_>, r: &Tuck, peeking: bool) {
     if book_in_front {
         draw_book(pen, r);
     }
+    draw_popper(pen, r);
+    draw_wand(pen, r);
     if !peeking {
         draw_mitt(pen, r, &left);
         draw_mitt(pen, r, &right);
@@ -1141,8 +1312,167 @@ fn draw_fx_drifter(pen: &mut Pen<'_>, e: &TuckFx) {
                 }
             }
         }
+        FxKind::Rocket => draw_rocket(pen, e),
+        FxKind::Bloom => draw_bloom(pen, e),
         _ => {}
     }
+}
+
+fn draw_rocket(pen: &mut Pen<'_>, e: &TuckFx) {
+    let at = |k: f32| {
+        [
+            e.x + if e.n % 2 != 0 { -5.0 } else { 5.0 } * (1.0 - k),
+            mix(STAGE_HEIGHT + 1.0, e.y, 1.0 - (1.0 - k) * (1.0 - k)),
+        ]
+    };
+    let k = e.age / e.life;
+    let head = at(k);
+    pen.bar(0.9, BELL, &[at((k - 0.2).max(0.0)), head]);
+    draw_dot(pen, head[0], head[1], 1.0, BELL_HOT);
+    for lag in [0.3f32, 0.42] {
+        if k > lag {
+            let [x, y] = at(k - lag);
+            draw_dot(pen, x, y, 0.95 - lag * 1.3, BELL);
+        }
+    }
+}
+
+fn draw_bloom(pen: &mut Pen<'_>, e: &TuckFx) {
+    let k = e.age / e.life;
+    let [main, accent] = BLOOMS[e.n as usize % BLOOMS.len()];
+    let grow = 1.0 - (1.0 - clamp(k / 0.42, 0.0, 1.0)).powi(3);
+    let left = 1.0 - smooth(k, 0.5, 1.0);
+    if left < SPECK {
+        return;
+    }
+    let reach = BLOOM_RADIUS * grow;
+    let x = e.x;
+    let cy = e.y + 1.8 * k * k;
+    let style = e.n % 3;
+    let petals = [10, 8, 9][style as usize];
+    let hollow = reach * smooth(k, 0.2, 0.8) * 0.86;
+    for i in 0..petals {
+        let angle = TAU * i as f32 / petals as f32 - FRAC_PI_2;
+        let (s, c) = angle.sin_cos();
+        if style == 0 {
+            pen.bar(1.05 * left, main, &[[x + c * hollow, cy + s * hollow], [x + c * reach * 0.86, cy + s * reach * 0.86]]);
+            draw_dot(pen, x + c * reach, cy + s * reach, 0.95 * left, accent);
+            let (bs, bc) = (angle + PI / petals as f32).sin_cos();
+            draw_dot(pen, x + bc * reach * 0.56, cy + bs * reach * 0.56, 0.7 * left, main);
+        } else if style == 1 {
+            draw_star(pen, [x + c * reach, cy + s * reach], 4, 2.0 * left, 0.7 * left, e.age * 1.5, main);
+            pen.bar(0.85 * left, accent, &[
+                [x + c * hollow * 0.7, cy + s * hollow * 0.7],
+                [x + c * reach * 0.62, cy + s * reach * 0.62],
+            ]);
+        } else {
+            let droop = 4.5 * k * k;
+            let tip = [x + c * reach, cy + s * reach + droop];
+            let bend = mix(hollow, reach, 0.6);
+            let mut pb = PathBuilder::new();
+            pb.move_to(x + c * hollow, cy + s * hollow + droop * 0.3);
+            pb.quad_to(x + c * bend, cy + s * bend - 0.6, tip[0], tip[1]);
+            if let Some(p) = pb.finish() {
+                pen.stroke(&p, main, 1.1 * left, 1.0);
+            }
+            draw_dot(pen, tip[0], tip[1], 0.9 * left, accent);
+        }
+    }
+    let heart = 2.6 * (1.0 - smooth(k, 0.05, 0.36));
+    if heart > 0.05 {
+        draw_star(pen, [x, cy], 8, heart, heart * 0.45, 0.0, WHITE);
+    }
+}
+
+fn draw_confetti(pen: &mut Pen<'_>, e: &TuckFx) {
+    let age = e.age;
+    let small = e.n > 0;
+    let spread = 1.0 - (-4.2 * age).exp();
+    let lift = 1.0 - (-5.5 * age).exp();
+    let shrink = 1.0 - smooth(age / e.life, 0.78, 1.0);
+    if shrink < SPECK {
+        return;
+    }
+    let fall = 3.0 * age + if small { 4.0 } else { 1.7 } * age * age;
+    let floor = STAGE_HEIGHT - 2.6;
+    for i in 0..if small { 5 } else { CONFETTI } {
+        let far = scatter(i + 1, 0.618034);
+        let high = scatter(i + 1, 0.754878);
+        let size = (1.12 + 0.45 * scatter(i, 0.56984)) * shrink * smooth(age, 0.0, 0.07);
+        let dx = if small {
+            5.0 - 15.0 * far
+        } else if i % 8 == 7 {
+            27.0 + 10.0 * far
+        } else {
+            -5.0 - 76.0 * far
+        };
+        let rise = if small { -3.0 - 5.0 * high } else { 3.0 - 17.0 * high };
+        let px = e.x + dx * spread + (age * 3.1 + i as f32 * 2.0).sin() * 1.3 * lift;
+        let py = (e.y + rise * lift + fall * (0.75 + 0.5 * far)).min(floor);
+        let landed = py >= floor;
+        let flip = if landed { 0.45 } else { 0.35 + 0.65 * (age * (4.0 + 3.0 * high) + i as f32).cos().abs() };
+        let shape = match i % 3 {
+            0 => polygon_path(&[[-1.15 * size, 0.9 * size], [1.15 * size, 0.9 * size], [0.0, -1.15 * size]]),
+            1 => PathBuilder::from_circle(0.0, 0.0, 0.92 * size),
+            _ => polygon_path(&[
+                [-1.15 * size, -0.7 * size],
+                [1.15 * size, -0.7 * size],
+                [1.15 * size, 0.7 * size],
+                [-1.15 * size, 0.7 * size],
+            ]),
+        };
+        pen.scoped(|pen| {
+            pen.translate(px, py);
+            pen.rotate(if landed { 0.0 } else { age * (2.6 - 5.2 * high) + i as f32 });
+            pen.scale(1.0, flip);
+            if let Some(p) = shape {
+                pen.fill(&p, PAPER[i as usize % PAPER.len()], 1.0);
+            }
+        });
+    }
+    let ribbons: &[[f32; 4]] = if small { &SMALL_RIBBONS } else { &RIBBONS };
+    for (i, &[dx, dy, angle, length]) in ribbons.iter().enumerate() {
+        let drawn = length * smooth(age, 0.0, 0.32) * shrink;
+        if drawn < 0.4 {
+            continue;
+        }
+        let turn = mix(angle, -PI + 0.12 * (age * 2.4 + i as f32).sin(), smooth(age, 0.3, 1.5));
+        let wave = 1.7 * smooth(age, 0.03, 0.3) * shrink;
+        let cy = (e.y + dy * lift + fall * 0.8).min(STAGE_HEIGHT - 4.0);
+        let mut pb = PathBuilder::new();
+        for step in 0..=28 {
+            let along = step as f32 / 28.0;
+            let (s, c) = (along * TAU * length / 5.0 + age * 3.0).sin_cos();
+            let px = (along - 0.5) * drawn + c * wave * 0.75;
+            let py = s * wave;
+            if step == 0 {
+                pb.move_to(px, py);
+            } else {
+                pb.line_to(px, py);
+            }
+        }
+        pen.scoped(|pen| {
+            pen.translate(e.x + dx * spread, cy);
+            pen.rotate(turn);
+            if let Some(p) = pb.finish() {
+                pen.stroke(&p, PAPER[(i + if small { 2 } else { 0 }) % PAPER.len()], 0.95, 1.0);
+            }
+        });
+    }
+}
+
+fn draw_ember(pen: &mut Pen<'_>, e: &TuckFx) {
+    let k = e.age / e.life;
+    let luck = scatter(e.n, 0.618034);
+    let flung = e.n % 3 == 0;
+    let size = if flung { 2.3 } else { 1.6 } * (1.0 - k * k);
+    if size < SPECK * 2.0 {
+        return;
+    }
+    let drift = if flung { -(16.0 + 20.0 * luck) * k * (2.0 - k) } else { (luck - 0.5) * 8.0 * k };
+    let sink = if flung { 13.0 * k * k - 7.0 * k } else { 7.0 * k * k - 1.2 * k };
+    let rgb = if e.n % 2 != 0 { MOON_LIT } else { BELL };
+    draw_star(pen, [e.x + drift, e.y + sink], 4, size, size * 0.34, e.n as f32 * 0.7 + e.age * 2.0, rgb);
 }
 
 fn draw_fx_spark(pen: &mut Pen<'_>, r: &Tuck, e: &TuckFx) {
@@ -1150,6 +1480,9 @@ fn draw_fx_spark(pen: &mut Pen<'_>, r: &Tuck, e: &TuckFx) {
         FxKind::Tick => ([-2.35, -3.14, 2.35], 4.0, FACE),
         FxKind::Click => ([0.35, 1.3, 2.5], 4.0, BELL_HOT),
         FxKind::Ting => ([-2.45, -3.14, 2.45], 3.0, BELL_HOT),
+        FxKind::Pop => ([-1.75, -2.6, 2.8], 3.4, BELL_HOT),
+        FxKind::Confetti => return draw_confetti(pen, e),
+        FxKind::Ember => return draw_ember(pen, e),
         _ => return,
     };
     let k = e.age / e.life;

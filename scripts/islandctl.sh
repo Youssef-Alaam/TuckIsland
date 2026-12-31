@@ -8,7 +8,7 @@ IFACE="org.tuckisland.Control"
 usage() {
   echo "Usage: islandctl.sh state | hover enter|leave | open PAGE | go PAGE | swipe left|right | floor time|actions | skip SECONDS | pin add|remove|move ID [INDEX] | drag [ID] | timer start <min> | timer stop | tuck ANIMATION | signal <json> | gesture <json> | reset" >&2
   echo "PAGE is calendar, apps, home, media, notifications, utility or settings" >&2
-  echo "ANIMATION is sleep, listen, read, dance, smile, wink, knock, sneak or auto" >&2
+  echo "ANIMATION is sleep, listen, read, dance, smile, wink, knock, sneak, popper, sparkler, firework or auto" >&2
   echo "state reports the current face, activity flags, timer and counts without private content" >&2
 }
 
@@ -97,7 +97,7 @@ case "$cmd" in
     esac
     ;;
   tuck)
-    [[ $# -eq 1 && "$1" =~ ^(sleep|listen|read|dance|smile|wink|knock|sneak|auto)$ ]] || { usage; exit 2; }
+    [[ $# -eq 1 && "$1" =~ ^(sleep|listen|read|dance|smile|wink|knock|sneak|popper|sparkler|firework|auto)$ ]] || { usage; exit 2; }
     call SetTuck "$1"
     ;;
   signal)

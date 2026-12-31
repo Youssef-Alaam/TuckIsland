@@ -7,6 +7,8 @@ pub const FLOOR: f32 = 25.8;
 pub const RIM: f32 = 27.5;
 pub const RUNNER: f32 = 24.0;
 pub const KNOB: [f32; 2] = [LAMP - 4.9, 14.0];
+pub const MUZZLE: f32 = 6.4;
+pub const WAND: f32 = 10.0;
 pub const STAGE_WIDTH: f32 = 148.0;
 pub const STAGE_HEIGHT: f32 = 28.0;
 pub const STAGE_DROP: f32 = 42.0;
@@ -25,6 +27,17 @@ const NOTES: [f32; 8] = [1.0, 1.75, 2.5, 3.5, 4.25, 5.0, 6.0, 6.75];
 const SNORES: [f32; 6] = [1.7, 2.7, 5.3, 6.3, 8.9, 9.9];
 const PAGE_TURNS: [f32; 2] = [7.5, 9.65];
 const HEAVES: [f32; 5] = [CHAIR_AWAY, 35.0, 15.0, 0.0, 0.0];
+const BANG: f32 = 1.52;
+const LAST_POP: f32 = 4.62;
+const EMBER_EVERY: f32 = 0.065;
+const FLIGHT: f32 = 0.58;
+const ROCKETS: [[f32; 3]; 5] = [
+    [0.62, 84.0, 12.6],
+    [2.02, 52.0, 13.0],
+    [3.42, 91.0, 12.2],
+    [3.7, 63.0, 13.4],
+    [3.98, 37.0, 12.4],
+];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[repr(usize)]
@@ -36,9 +49,10 @@ pub enum Chan {
     Grip, Legs, HatK, Pdy, Prot,
     Chair, Rock, Sit, Lamp, Lit, Pull, Reach, Haul,
     Book, Open, Bx, By, Hold, Phones,
+    Popper, Cord, Wand, Blaze, Aim,
 }
 
-const CHAN_COUNT: usize = 44;
+const CHAN_COUNT: usize = 49;
 
 const REST: [(f32, f32, f32); CHAN_COUNT] = [
     (0.0, 3.2, 0.7), (0.0, 5.0, 0.62), (0.0, 3.4, 0.8), (0.0, 3.2, 0.5),
@@ -55,6 +69,7 @@ const REST: [(f32, f32, f32); CHAN_COUNT] = [
     (0.0, 3.4, 0.8), (0.0, 13.0, 0.9), (0.0, 9.0, 0.45), (0.0, 4.6, 0.9), (0.0, 6.0, 0.95),
     (0.0, 7.0, 0.8), (0.0, 4.2, 0.62), (9.0, 5.0, 0.8), (-1.0, 5.0, 0.8), (0.0, 5.0, 0.9),
     (0.0, 3.0, 0.62),
+    (0.0, 5.5, 0.62), (0.0, 9.0, 0.9), (0.0, 5.5, 0.7), (0.0, 7.0, 0.5), (-2.6, 6.0, 0.7),
 ];
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -69,10 +84,13 @@ pub enum TuckAnim {
     Wink,
     Knock,
     Sneak,
+    Popper,
+    Sparkler,
+    Firework,
 }
 
 impl TuckAnim {
-    pub const ALL: [TuckAnim; 8] = [
+    pub const ALL: [TuckAnim; 11] = [
         TuckAnim::Sleep,
         TuckAnim::Listen,
         TuckAnim::Read,
@@ -81,6 +99,9 @@ impl TuckAnim {
         TuckAnim::Wink,
         TuckAnim::Knock,
         TuckAnim::Sneak,
+        TuckAnim::Popper,
+        TuckAnim::Sparkler,
+        TuckAnim::Firework,
     ];
 
     pub const IDLE_CYCLE: [TuckAnim; 6] = [
@@ -91,6 +112,26 @@ impl TuckAnim {
         TuckAnim::Dance,
         TuckAnim::Sleep,
     ];
+
+    pub const NEW_YEAR_CYCLE: [TuckAnim; 9] = [
+        TuckAnim::Smile,
+        TuckAnim::Popper,
+        TuckAnim::Wink,
+        TuckAnim::Sparkler,
+        TuckAnim::Knock,
+        TuckAnim::Firework,
+        TuckAnim::Sneak,
+        TuckAnim::Dance,
+        TuckAnim::Sleep,
+    ];
+
+    pub fn idle_cycle(month: u32, day: u32) -> &'static [TuckAnim] {
+        if (month == 12 && day >= 29) || (month == 1 && day <= 5) {
+            &Self::NEW_YEAR_CYCLE
+        } else {
+            &Self::IDLE_CYCLE
+        }
+    }
 
     pub fn name(self) -> &'static str {
         match self {
@@ -103,6 +144,9 @@ impl TuckAnim {
             TuckAnim::Wink => "wink",
             TuckAnim::Knock => "knock",
             TuckAnim::Sneak => "sneak",
+            TuckAnim::Popper => "popper",
+            TuckAnim::Sparkler => "sparkler",
+            TuckAnim::Firework => "firework",
         }
     }
 
@@ -117,6 +161,9 @@ impl TuckAnim {
             "wink" => Some(TuckAnim::Wink),
             "knock" => Some(TuckAnim::Knock),
             "sneak" => Some(TuckAnim::Sneak),
+            "popper" => Some(TuckAnim::Popper),
+            "sparkler" => Some(TuckAnim::Sparkler),
+            "firework" => Some(TuckAnim::Firework),
             _ => None,
         }
     }
@@ -132,6 +179,9 @@ impl TuckAnim {
             TuckAnim::Wink => (4.6, 1.32, None),
             TuckAnim::Knock => (6.8, 0.98, None),
             TuckAnim::Sneak => (9.2, 4.1, None),
+            TuckAnim::Popper => (7.0, 2.42, None),
+            TuckAnim::Sparkler => (7.6, 2.5, None),
+            TuckAnim::Firework => (7.4, 4.72, None),
         }
     }
 }
@@ -150,6 +200,11 @@ pub enum FxKind {
     Tick,
     Click,
     Ting,
+    Pop,
+    Confetti,
+    Ember,
+    Rocket,
+    Bloom,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -234,6 +289,7 @@ pub struct Tuck {
     pub cue: Option<TuckCue>,
     pub held: bool,
     pub turn: usize,
+    cycle: &'static [TuckAnim],
     pub anim: TuckAnim,
     pub t: f32,
     dt: f32,
@@ -259,6 +315,7 @@ impl Tuck {
             cue: None,
             held: false,
             turn: 0,
+            cycle: &TuckAnim::IDLE_CYCLE,
             anim: TuckAnim::Smile,
             t: 0.0,
             dt: 0.0,
@@ -308,9 +365,13 @@ impl Tuck {
         self.play(pose);
     }
 
+    pub fn set_today(&mut self, month: u32, day: u32) {
+        self.cycle = TuckAnim::idle_cycle(month, day);
+    }
+
     pub fn pose(&self) -> TuckAnim {
         match self.cue {
-            Some(TuckCue::Idle) => TuckAnim::IDLE_CYCLE[0],
+            Some(TuckCue::Idle) => self.cycle[0],
             Some(TuckCue::Fixed(anim)) => anim,
             None => self.anim,
         }
@@ -409,6 +470,12 @@ impl Tuck {
         ]
     }
 
+    fn tip(&self, length: f32) -> [f32; 2] {
+        let [x, y] = self.at(self.v(Chan::Lx), self.v(Chan::Ly));
+        let angle = self.v(Chan::Rot) + self.v(Chan::Tilt) + self.v(Chan::Rock) * self.v(Chan::Sit) + self.v(Chan::Aim);
+        [x + length * angle.cos(), y + length * angle.sin()]
+    }
+
     fn step(&mut self, dt: f32) {
         let (duration, _, hold) = self.anim.spec();
         self.dt = dt;
@@ -443,6 +510,9 @@ impl Tuck {
             TuckAnim::Wink => self.run_wink(t),
             TuckAnim::Knock => self.run_knock(t),
             TuckAnim::Sneak => self.run_sneak(t),
+            TuckAnim::Popper => self.run_popper(t),
+            TuckAnim::Sparkler => self.run_sparkler(t),
+            TuckAnim::Firework => self.run_firework(t),
         }
         for ch in &mut self.channels {
             let w = ch.f * TAU;
@@ -460,8 +530,8 @@ impl Tuck {
         if self.cue != Some(TuckCue::Idle) {
             self.t -= duration;
         } else if self.anim == TuckAnim::Breathe {
-            self.turn = (self.turn + 1) % TuckAnim::IDLE_CYCLE.len();
-            self.play(TuckAnim::IDLE_CYCLE[self.turn]);
+            self.turn = (self.turn + 1) % self.cycle.len();
+            self.play(self.cycle[self.turn]);
         } else {
             self.play(TuckAnim::Breathe);
         }
@@ -919,5 +989,178 @@ impl Tuck {
             }
         }
         self.blink(&[2.62, 5.72, 5.9, 7.5, 8.36]);
+    }
+
+    fn run_popper(&mut self, t: f32) {
+        if within(t, 0.12, 5.95) {
+            self.to(Chan::Popper, 1.12, None, None);
+        }
+        if t < 0.55 {
+            self.set(&[(Chan::Gx, -0.75), (Chan::Gy, 0.35), (Chan::Mc, 0.7), (Chan::Lx, -11.2), (Chan::Ly, -4.0), (Chan::BL, -0.6), (Chan::BR, -0.6)], None, None);
+        } else if t < 0.98 {
+            self.set(&[(Chan::Gx, 0.1), (Chan::BL, -1.3), (Chan::BR, -0.2), (Chan::Mc, 1.0), (Chan::Mx, 0.7), (Chan::Blush, 0.6), (Chan::S, 1.03)], None, None);
+        } else if t < BANG {
+            let strain = smooth(t, 0.98, 1.44);
+            self.set(&[(Chan::X, 1.3), (Chan::Tilt, 0.05 + 0.13 * strain), (Chan::S, 1.0 - 0.17 * strain)], Some(5.0), Some(0.8));
+            self.set(&[(Chan::EL, 0.0), (Chan::ER, 0.0), (Chan::CL, -0.8), (Chan::CR, -0.8), (Chan::BL, 1.1), (Chan::BR, 1.1), (Chan::Mc, -0.35), (Chan::Mw, 0.75), (Chan::Blush, 0.75)], None, None);
+            self.kick = (t * 46.0).sin() * 0.35 * strain;
+        }
+        if within(t, 0.42, BANG) {
+            let strain = smooth(t, 0.98, 1.44);
+            self.to(Chan::Cord, 1.0, None, None);
+            self.set(&[(Chan::Hold, 1.0), (Chan::Lx, -11.2), (Chan::Ly, -4.0), (Chan::Rx, 2.0 + 3.0 * strain), (Chan::Ry, -1.9)], Some(8.0), Some(0.85));
+        }
+        if self.hit(BANG) {
+            let [x, y] = self.tip(MUZZLE);
+            self.emit(FxKind::Confetti, x, y, 3.4, 0);
+            self.emit(FxKind::Pop, x, y, 0.26, 0);
+            self.bump(Chan::X, 20.0);
+            self.bump(Chan::S, 1.5);
+            self.bump(Chan::Pdy, 20.0);
+            self.bump(Chan::Prot, 0.05);
+            self.bump(Chan::Aim, 9.0);
+        }
+        if within(t, BANG, BANG + 0.3) {
+            self.set(&[(Chan::Y, -2.7), (Chan::S, 1.04), (Chan::Tilt, 0.1)], Some(6.0), Some(0.7));
+            self.set(&[(Chan::EL, 1.3), (Chan::ER, 1.3), (Chan::Mw, 1.0), (Chan::Mo, 0.7), (Chan::BL, -0.7), (Chan::BR, -0.7), (Chan::Lx, -13.4), (Chan::Ly, -6.0)], None, None);
+            self.set(&[(Chan::Rx, 11.0), (Chan::Ry, -8.6)], Some(13.0), Some(0.7));
+        }
+        if within(t, BANG + 0.3, 3.72) {
+            let beat = (t - BANG - 0.3) / 0.46;
+            let phase = beat.fract();
+            let side = if beat as i32 % 2 != 0 { 1.0 } else { -1.0 };
+            self.to(Chan::Y, -11.6 * phase * (1.0 - phase), Some(12.0), Some(0.8));
+            self.to(Chan::S, if phase < 0.18 { 0.84 } else if phase < 0.55 { 1.07 } else { 1.01 }, Some(7.0), Some(0.5));
+            self.set(&[(Chan::EL, 0.0), (Chan::ER, 0.0), (Chan::CL, 1.1), (Chan::CR, 1.1), (Chan::Mc, 1.1), (Chan::Mo, 0.78), (Chan::Mw, 1.15), (Chan::Blush, 1.0)], None, None);
+            self.set(&[(Chan::Tilt, side * 0.09), (Chan::X, side * 0.9)], None, None);
+            self.set(&[(Chan::Lx, -13.6), (Chan::Ly, -7.0), (Chan::Rx, 11.0 + side * 0.9), (Chan::Ry, -11.0)], Some(7.0), Some(0.7));
+        }
+        if within(t, 3.72, LAST_POP) {
+            self.set(&[(Chan::Gx, -1.0), (Chan::Gy, 0.05), (Chan::Tilt, -0.13), (Chan::Mc, 0.2), (Chan::Mw, 0.55), (Chan::BL, -1.1), (Chan::BR, 0.3), (Chan::Ly, -3.4), (Chan::Aim, -1.95), (Chan::S, 0.97)], None, None);
+            let shake = if within(t, 4.1, 4.4) { (t * 40.0).sin() * 0.8 } else { 0.0 };
+            self.to(Chan::Lx, -12.0 + shake, Some(9.0), Some(0.8));
+        }
+        if self.hit(LAST_POP) {
+            let [x, y] = self.tip(MUZZLE);
+            self.emit(FxKind::Confetti, x, y, 2.0, 1);
+            self.bump(Chan::Pdy, 9.0);
+            self.bump(Chan::S, 1.0);
+        }
+        if within(t, LAST_POP, 4.98) {
+            self.set(&[(Chan::X, 0.8), (Chan::Tilt, 0.07), (Chan::EL, 1.4), (Chan::ER, 1.4), (Chan::BL, -0.9), (Chan::BR, -0.9), (Chan::Mw, 0.42), (Chan::Mo, 0.42), (Chan::Lx, -12.0), (Chan::Ly, -4.0), (Chan::Aim, -2.1), (Chan::Rx, 11.2), (Chan::Ry, -8.8), (Chan::Gx, -0.5)], Some(9.0), Some(0.7));
+            self.to(Chan::Y, -1.0, Some(7.0), Some(0.8));
+        }
+        if within(t, 4.98, 6.25) {
+            self.set(&[(Chan::EL, 0.0), (Chan::ER, 0.0), (Chan::CL, 1.1), (Chan::CR, 1.1), (Chan::Mc, 1.15), (Chan::Mw, 1.2), (Chan::Mo, if t < 5.8 { 0.6 } else { 0.0 }), (Chan::Blush, 1.0), (Chan::Tilt, -0.05)], None, None);
+            self.to(Chan::S, 0.97 + 0.035 * (t * 25.0).sin(), Some(8.0), Some(0.6));
+            self.set(&[(Chan::Rx, 5.0), (Chan::Ry, -1.9)], None, None);
+        }
+        if t >= 6.25 {
+            self.set(&[(Chan::Mc, 1.0), (Chan::Blush, 0.7)], None, None);
+        }
+        self.blink(&[0.5, 3.8, 6.6]);
+    }
+
+    fn run_sparkler(&mut self, t: f32) {
+        let burning = within(t, 0.9, 5.5);
+        if within(t, 0.1, 6.2) {
+            self.to(Chan::Wand, 1.0, None, None);
+        }
+        if t < 0.9 {
+            self.set(&[(Chan::Lx, -12.8), (Chan::Ly, -7.6), (Chan::Aim, -2.5), (Chan::Gx, -0.85), (Chan::Gy, -0.1), (Chan::BL, -0.8), (Chan::BR, -0.8), (Chan::Mc, 0.6)], None, None);
+            if t > 0.62 {
+                self.set(&[(Chan::S, 0.92), (Chan::EL, 0.7), (Chan::ER, 0.7), (Chan::Mw, 0.7)], None, None);
+            }
+        }
+        if self.hit(0.9) {
+            self.bump(Chan::S, 3.0);
+            self.bump(Chan::Pdy, 7.0);
+        }
+        if burning {
+            let flourish = within(t, 3.3, 4.7);
+            let sweep = if flourish { ((t - 3.3) * TAU * 1.43).sin() } else { -((t - 0.9) * TAU * 0.625).cos() };
+            let angle = -2.77 + 0.47 * sweep;
+            self.to(Chan::Blaze, 1.0, None, None);
+            self.set(&[(Chan::Lx, -7.9 + 7.0 * angle.cos()), (Chan::Ly, -4.9 + 7.0 * angle.sin()), (Chan::Aim, angle)], Some(9.0), Some(0.85));
+            self.set(&[(Chan::X, 1.6 - 0.9 * sweep), (Chan::Tilt, 0.075 * sweep), (Chan::S, 1.01 + 0.02 * (t * 5.0).sin())], Some(3.0), Some(0.8));
+            self.set(&[(Chan::Gx, -0.8), (Chan::Gy, -0.15 - 0.55 * sweep), (Chan::Mc, 1.05), (Chan::Mw, 1.1), (Chan::Blush, 0.95), (Chan::BL, -1.0), (Chan::BR, -0.8), (Chan::HatK, 170.0)], None, None);
+            self.set(&[(Chan::EL, 1.14), (Chan::ER, 1.14), (Chan::Rx, 9.8), (Chan::Ry, -4.4 - 0.8 * sweep)], None, None);
+            if t < 1.35 {
+                self.set(&[(Chan::EL, 1.35), (Chan::ER, 1.35), (Chan::Mw, 0.5), (Chan::Mo, 0.36), (Chan::BL, -1.8), (Chan::BR, -1.8), (Chan::Rx, 10.8), (Chan::Ry, -8.0)], None, None);
+            }
+            if flourish {
+                self.set(&[(Chan::EL, 0.0), (Chan::ER, 0.0), (Chan::CL, 1.1), (Chan::CR, 1.1), (Chan::Mo, 0.72), (Chan::Mw, 1.2), (Chan::Rx, 10.9), (Chan::Ry, -10.6 - 0.9 * sweep)], None, None);
+                self.to(Chan::Y, -0.9 - 0.9 * ((t - 3.3) * TAU * 1.43).cos(), Some(7.0), Some(0.8));
+            }
+            if t > 1.0 && self.hit((t / EMBER_EVERY).floor() * EMBER_EVERY) {
+                let [x, y] = self.tip(WAND);
+                self.emit(FxKind::Ember, x, y, 0.72, (t / EMBER_EVERY) as i32);
+            }
+        }
+        if within(t, 5.5, 6.2) {
+            self.set(&[(Chan::Lx, -13.0), (Chan::Ly, -6.6), (Chan::Aim, -2.75), (Chan::Gx, -0.85), (Chan::Gy, 0.0), (Chan::Mc, 0.15), (Chan::Mw, 0.5), (Chan::BL, -0.9), (Chan::BR, 0.4), (Chan::Tilt, -0.06)], None, None);
+        }
+        if t >= 6.2 {
+            self.set(&[(Chan::EL, if t < 7.0 { 0.0 } else { 1.0 }), (Chan::ER, if t < 7.0 { 0.0 } else { 1.0 }), (Chan::CL, 1.1), (Chan::CR, 1.1), (Chan::Mc, 1.1), (Chan::Mw, 1.1), (Chan::Blush, 0.9), (Chan::Tilt, 0.05)], None, None);
+        }
+        self.blink(&[0.5, 2.2, 5.9]);
+    }
+
+    fn run_firework(&mut self, t: f32) {
+        let mut sky: Option<f32> = None;
+        let mut burst = 0.0;
+        for (n, &[at, x, y]) in ROCKETS.iter().enumerate() {
+            if self.hit(at) {
+                self.emit(FxKind::Rocket, x, y, FLIGHT, n as i32);
+            }
+            if self.hit(at + FLIGHT) {
+                self.emit(FxKind::Bloom, x, y, 1.7, n as i32);
+                self.bump(Chan::S, 1.0);
+                self.bump(Chan::Pdy, 8.0);
+                self.bump(Chan::Prot, if n % 2 != 0 { 0.02 } else { -0.02 });
+            }
+            if t >= at {
+                sky = Some(x);
+            }
+            if t >= at + FLIGHT {
+                burst = at + FLIGHT;
+            }
+        }
+        let finale = within(t, 4.0, 5.9);
+        if sky.is_none() {
+            self.set(&[(Chan::Gx, -0.8), (Chan::Gy, 0.2), (Chan::EL, 1.1), (Chan::ER, 1.1), (Chan::BL, -0.7), (Chan::BR, 0.2), (Chan::Mc, 0.4), (Chan::Tilt, 0.04)], None, None);
+        } else if t < 5.9 {
+            let lit = burst > 0.0 && t < burst + 0.95;
+            self.set(&[(Chan::Gx, clamp((sky.unwrap_or(HOME) - HOME) / 48.0, -1.0, -0.5)), (Chan::Gy, -0.85), (Chan::Tilt, -0.1), (Chan::BL, -0.8), (Chan::BR, -0.8), (Chan::X, 0.8)], None, None);
+            if lit || finale {
+                self.set(&[(Chan::EL, 1.22), (Chan::ER, 1.22), (Chan::Mc, 1.1), (Chan::Mo, 0.62), (Chan::Mw, 1.05), (Chan::Blush, 0.95), (Chan::HatK, 190.0)], None, None);
+                self.set(&[(Chan::Lx, -12.2), (Chan::Ly, -10.4), (Chan::Rx, 11.4), (Chan::Ry, -11.2)], Some(8.0), Some(0.6));
+                self.set(&[(Chan::Ls, 1.08), (Chan::Rs, 1.08)], None, None);
+                if t < burst + 0.3 && !finale {
+                    self.set(&[(Chan::Y, -2.5), (Chan::S, 1.05)], Some(6.0), Some(0.7));
+                }
+            } else {
+                self.set(&[(Chan::EL, 1.12), (Chan::ER, 1.12), (Chan::Mw, 0.42), (Chan::Mo, 0.26), (Chan::S, 0.93), (Chan::Blush, 0.6)], None, None);
+                self.set(&[(Chan::Lx, -7.6), (Chan::Ly, -4.6), (Chan::Rx, 7.6), (Chan::Ry, -4.6)], None, None);
+            }
+        }
+        if finale {
+            let beat = (t - 4.0) / 0.475;
+            let phase = beat.fract();
+            let side = if beat as i32 % 2 != 0 { 1.0 } else { -1.0 };
+            self.to(Chan::Y, -11.6 * phase * (1.0 - phase), Some(12.0), Some(0.8));
+            self.to(Chan::S, if phase < 0.18 { 0.84 } else if phase < 0.55 { 1.06 } else { 1.01 }, Some(7.0), Some(0.5));
+            self.set(&[(Chan::Tilt, side * 0.09 - 0.03), (Chan::Lx, -12.0 + side * 0.8), (Chan::Rx, 11.2 + side * 0.8), (Chan::BL, 0.0), (Chan::BR, 0.0)], Some(6.0), Some(0.7));
+            if t > 4.95 {
+                self.set(&[(Chan::EL, 0.0), (Chan::ER, 0.0), (Chan::CL, 1.1), (Chan::CR, 1.1), (Chan::Mo, 0.8), (Chan::Mw, 1.15)], None, None);
+            }
+        }
+        if t >= 5.9 {
+            self.set(&[(Chan::Mc, 1.1), (Chan::Mw, 1.1), (Chan::Blush, 1.0), (Chan::Tilt, 0.06 * ((t - 5.9) * 4.0).sin())], None, None);
+            if t < 6.75 {
+                self.set(&[(Chan::EL, 0.0), (Chan::ER, 0.0), (Chan::CL, 1.1), (Chan::CR, 1.1), (Chan::Lx, -7.6), (Chan::Ly, -4.4), (Chan::Rx, 7.6), (Chan::Ry, -4.4)], None, None);
+            }
+        }
+        self.blink(&[0.4, 1.96, 6.95]);
     }
 }

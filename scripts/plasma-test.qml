@@ -12,6 +12,7 @@ import "../plasma/package/contents/code/plasmaHelpers.mjs" as Helpers
 import "../plasma/package/contents/code/scrollAxis.mjs" as ScrollAxis
 import "../plasma/package/contents/code/todos.mjs" as Todos
 import "../plasma/package/contents/code/tuck.mjs" as TuckEngine
+import "../plasma/package/contents/code/tuckCanvas.mjs" as TuckCanvas
 
 QtObject {
     id: harness
@@ -64,6 +65,36 @@ QtObject {
         tuck.follow("sneak", { held: false, restart: true });
         runSeconds(1.9);
         check(tuck.isPeeking(), "tuck sneak reports peeking");
+        check(TuckEngine.TUCK_ANIMS.length === 11, "tuck knows eleven animations");
+        for (const [anim, kind] of [["popper", "confetti"], ["sparkler", "ember"], ["firework", "bloom"]]) {
+            tuck.follow(anim, { held: false, restart: true });
+            tuck.snap(anim);
+            check(tuck.fx.some(effect => effect.kind === kind) && !tuck.isPeeking(), `tuck ${anim} launches ${kind}`);
+        }
+        const countFills = engine => {
+            let fills = 0;
+            const ctx = {};
+            for (const name of ["beginPath", "moveTo", "lineTo", "bezierCurveTo", "quadraticCurveTo", "closePath", "arc",
+                "rect", "clip", "save", "restore", "translate", "rotate", "scale"])
+                ctx[name] = () => {};
+            ctx.fill = () => { fills++; };
+            ctx.stroke = () => { fills++; };
+            TuckCanvas.paintTuck(ctx, engine, 128);
+            return fills;
+        };
+        for (const anim of ["listen", "sleep", "knock", "popper", "sparkler", "firework"]) {
+            tuck.snap(anim);
+            const withEffects = countFills(tuck);
+            const launched = tuck.fx.length;
+            tuck.fx = [];
+            check(launched > 0 && withEffects > countFills(tuck), `tuck ${anim} paints its effects in Qt`);
+        }
+        const seasonal = TuckEngine.createTuck({ today: () => new Date(2026, 11, 31) });
+        seasonal.follow("idle");
+        for (let i = 0; i < 260; i++)
+            seasonal.advance(0.05);
+        check(seasonal.name === "popper", "New Year idle plays the popper");
+        check(TuckEngine.tuckIdleCycle(new Date(2026, 5, 15)) === TuckEngine.TUCK_IDLE_CYCLE, "summer idle stays plain");
 
         const pins = Pins.editPins(Pins.editPins([], "add", "org.kde.dolphin.desktop"), "add", "org.kde.konsole.desktop");
         check(pins.length === 2, "pins editPins works");

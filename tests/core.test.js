@@ -25,7 +25,9 @@ import { createSpectrum } from '../extension/core/spectrum.js';
 import { sampleSpring } from '../extension/core/spring.js';
 import { editTodos, parseTodos } from '../extension/core/todos.js';
 import { MAX_CLIPS, MAX_NOTIFICATIONS, MAX_TODOS, PAGES, SPRINGS, TIMINGS, WIDGETS } from '../extension/core/tokens.js';
-import { createTuck, isVideoMedia, TUCK_ANIMS, TUCK_IDLE_CYCLE, tuckCue } from '../extension/core/tuck.js';
+import {
+    createTuck, isVideoMedia, TUCK_ANIMS, TUCK_IDLE_CYCLE, TUCK_NEW_YEAR_CYCLE, TUCK_STAGE, tuckCue, tuckIdleCycle,
+} from '../extension/core/tuck.js';
 import { MAX_DROP_BYTES, pickDropType, readDrop } from '../extension/core/urlDrop.js';
 import { Scope } from '../extension/shell/scope.js';
 import { countSubscriptions, createLive } from '../extension/sources/live.js';
@@ -1569,8 +1571,10 @@ function tuckNumbers(tuck) {
     ];
 }
 
-test('tuck plays all eight animations with finite bounded values', () => {
-    equal([...TUCK_ANIMS].sort(), ['dance', 'knock', 'listen', 'read', 'sleep', 'smile', 'sneak', 'wink']);
+test('tuck plays all eleven animations with finite bounded values', () => {
+    equal([...TUCK_ANIMS].sort(), [
+        'dance', 'firework', 'knock', 'listen', 'popper', 'read', 'sleep', 'smile', 'sneak', 'sparkler', 'wink',
+    ]);
     for (const name of TUCK_ANIMS) {
         const tuck = createTuck();
         tuck.play(name);
@@ -1614,6 +1618,11 @@ test('tuck hangs below the rim only while sneaking', () => {
     });
     equal(seen, [false, true, false]);
     ok(deepest > 40 && deepest < 67, `the bell reached ${deepest}`);
+    for (const name of TUCK_ANIMS.filter(anim => anim !== 'sneak')) {
+        const inside = createTuck();
+        inside.play(name);
+        playTuck(inside, 16, () => ok(!inside.isPeeking(), `${name} left the pill at ${inside.t}`));
+    }
 });
 
 test('tuck springs stay continuous when an animation is interrupted', () => {
@@ -1642,16 +1651,84 @@ test('tuck springs stay continuous when an animation is interrupted', () => {
 });
 
 test('tuck cycles through idle with a breathing pause between clips', () => {
-    const tuck = createTuck();
+    for (const [today, cycle] of [
+        [new Date(2026, 5, 15), TUCK_IDLE_CYCLE], [new Date(2026, 11, 31), TUCK_NEW_YEAR_CYCLE],
+    ]) {
+        const tuck = createTuck({ today: () => today });
+        tuck.follow('idle');
+        const order = [];
+        playTuck(tuck, 125, () => {
+            if (order.at(-1) !== tuck.name)
+                order.push(tuck.name);
+        });
+        const expected = [...cycle.flatMap(name => [name, 'breathe']), cycle[0]];
+        equal(order.slice(0, expected.length), expected);
+        const { t } = tuck;
+        tuck.follow('idle');
+        ok(tuck.name === order.at(-1) && tuck.t === t, 'the same cue restarted the cycle');
+    }
+});
+
+test('tuck adds the New Year clips to idle from Dec 29 to Jan 5', () => {
+    for (const [month, day] of [[11, 29], [11, 31], [0, 1], [0, 5]])
+        equal(tuckIdleCycle(new Date(2026, month, day, 23, 59)), TUCK_NEW_YEAR_CYCLE, `${month + 1}-${day}`);
+    for (const [month, day] of [[11, 28], [0, 6], [0, 29], [10, 30], [6, 1]])
+        equal(tuckIdleCycle(new Date(2026, month, day)), TUCK_IDLE_CYCLE, `${month + 1}-${day}`);
+    ok([TUCK_IDLE_CYCLE, TUCK_NEW_YEAR_CYCLE].includes(tuckIdleCycle()), 'today has no idle cycle');
+    ok(TUCK_NEW_YEAR_CYCLE.every(name => TUCK_ANIMS.includes(name)), 'the cycle names an unknown animation');
+    const added = TUCK_NEW_YEAR_CYCLE.filter(name => !TUCK_IDLE_CYCLE.includes(name));
+    equal(added, ['popper', 'sparkler', 'firework']);
+
+    let today = new Date(2027, 0, 5, 23, 59);
+    const tuck = createTuck({ today: () => today });
     tuck.follow('idle');
-    const order = [];
-    playTuck(tuck, 85, () => {
-        if (order.at(-1) !== tuck.name)
-            order.push(tuck.name);
+    playTuck(tuck, 14);
+    ok(tuck.name === 'popper', `the season opened with ${tuck.name}`);
+    today = new Date(2027, 0, 6);
+    const later = new Set();
+    playTuck(tuck, 120, () => {
+        if (tuck.t < 1)
+            later.add(tuck.name);
     });
-    equal(order.slice(0, 13), [...TUCK_IDLE_CYCLE.flatMap(name => [name, 'breathe']), TUCK_IDLE_CYCLE[0]]);
-    tuck.follow('idle');
-    ok(tuck.name === order.at(-1) && tuck.t > 0, 'the same cue restarted the cycle');
+    ok(!later.has('sparkler') && !later.has('firework'), 'the New Year clips outlived the season');
+});
+
+test('tuck launches the New Year effects on cue and puts the props away', () => {
+    const clips = [
+        ['popper', 'popper', 7, { confetti: 2, pop: 1 }],
+        ['sparkler', 'wand', 7.6, { ember: 69 }],
+        ['firework', 'blaze', 7.4, { rocket: 5, bloom: 5 }],
+    ];
+    for (const [name, prop, duration, expected] of clips) {
+        const tuck = createTuck();
+        tuck.play(name);
+        const seen = new Set();
+        let most = 0;
+        playTuck(tuck, duration - 0.1, () => {
+            most = Math.max(most, tuck.v(prop));
+            for (const effect of tuck.fx) {
+                seen.add(effect);
+                ok(effect.x > 20 && effect.x < TUCK_STAGE.width && effect.y > 0 && effect.y < TUCK_STAGE.height,
+                    `${name}: ${effect.kind} starts at ${effect.x}, ${effect.y}`);
+            }
+        });
+        const counts = {};
+        for (const { kind } of seen)
+            counts[kind] = (counts[kind] ?? 0) + 1;
+        if (counts.ember)
+            ok(Math.abs(counts.ember - expected.ember) <= 1, `${counts.ember} embers`);
+        else
+            equal(counts, expected, name);
+        ok(name === 'firework' ? most < 0.01 : most > 0.95, `${name}: the ${prop} reached ${most}`);
+        ok(Math.abs(tuck.v(prop)) < 0.02, `${name}: the ${prop} stayed at ${tuck.v(prop)}`);
+    }
+    const tuck = createTuck();
+    tuck.play('sparkler');
+    playTuck(tuck, 3);
+    ok(tuck.v('blaze') > 0.9, 'the sparkler never lit');
+    tuck.play('smile');
+    playTuck(tuck, 2);
+    ok(tuck.v('blaze') < 0.02 && tuck.v('wand') < 0.02 && tuck.fx.length === 0, 'an interruption left the sparkler on');
 });
 
 test('tuck keeps his props while media holds the cue', () => {
