@@ -4,9 +4,20 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 UUID="tuck-island@amir-azzam.github.io"
 LEGACY_UUID="dynamic-island@fedora.local"
-EXT_BASE="${XDG_DATA_HOME:-$HOME/.local/share}/gnome-shell/extensions"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
+EXT_BASE="$DATA_HOME/gnome-shell/extensions"
 DEST="$EXT_BASE/$UUID"
 LEGACY_DEST="$EXT_BASE/$LEGACY_UUID"
+AUTOUPDATE=1
+
+for arg in "$@"; do
+  if [[ "$arg" == "--no-autoupdate" ]]; then
+    AUTOUPDATE=0
+  else
+    echo "usage: $0 [--no-autoupdate]" >&2
+    exit 2
+  fi
+done
 
 updated_extensions() {
   gjs -c '
@@ -67,6 +78,13 @@ if command -v gnome-extensions >/dev/null 2>&1 && gnome-extensions enable "$UUID
   echo "Enabled $UUID"
 else
   echo "Configured $UUID for auto-start on next login."
+fi
+
+if [[ "$AUTOUPDATE" -eq 1 && -f "$ROOT/scripts/update.sh" ]]; then
+  mkdir -p "$DATA_HOME/tuck-island"
+  cp "$ROOT/scripts/update.sh" "$DATA_HOME/tuck-island/update.sh"
+  chmod 755 "$DATA_HOME/tuck-island/update.sh"
+  bash "$DATA_HOME/tuck-island/update.sh" --enable-timer
 fi
 
 if ! command -v parec >/dev/null 2>&1; then

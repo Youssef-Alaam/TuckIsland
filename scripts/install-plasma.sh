@@ -3,14 +3,18 @@ set -euo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PLUGIN_ID="io.github.amir_azzam.tuckisland"
+DATA_HOME="${XDG_DATA_HOME:-$HOME/.local/share}"
 PKG_DIR="$ROOT/plasma/package"
 ADD_PANEL=0
+AUTOUPDATE=1
 
 for arg in "$@"; do
   if [[ "$arg" == "--add-panel" ]]; then
     ADD_PANEL=1
+  elif [[ "$arg" == "--no-autoupdate" ]]; then
+    AUTOUPDATE=0
   else
-    echo "usage: $0 [--add-panel]" >&2
+    echo "usage: $0 [--add-panel] [--no-autoupdate]" >&2
     exit 2
   fi
 done
@@ -43,4 +47,11 @@ if [[ "$ADD_PANEL" -eq 1 ]]; then
   fi
 else
   echo "Add Tuck Island from Plasma Edit Mode -> Add Widgets, or re-run with --add-panel."
+fi
+
+if [[ "$AUTOUPDATE" -eq 1 && -f "$ROOT/scripts/update.sh" ]]; then
+  mkdir -p "$DATA_HOME/tuck-island"
+  cp "$ROOT/scripts/update.sh" "$DATA_HOME/tuck-island/update.sh"
+  chmod 755 "$DATA_HOME/tuck-island/update.sh"
+  bash "$DATA_HOME/tuck-island/update.sh" --enable-timer
 fi

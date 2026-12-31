@@ -262,3 +262,69 @@ fn skipping_works_when_the_track_length_is_unknown() {
     assert_eq!(track(0).skipped_position_us(0, -90), 0);
     assert_eq!(track(65_000_000).skipped_position_us(0, 10), 65_000_000);
 }
+
+#[test]
+fn updater_semver_release_and_sha256_verification() {
+    use tuck_island::core::updater::{
+        is_allowed_download_url, is_newer_version, parse_https_url, parse_release_json,
+        parse_sha256sums, sha256_hex, verify_sha256, WINDOWS_ASSET_NAME,
+    };
+
+    assert_eq!(
+        sha256_hex(b""),
+        "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+    );
+    assert_eq!(
+        sha256_hex(b"abc"),
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    );
+    assert_eq!(
+        sha256_hex(b"abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq"),
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1"
+    );
+    assert!(verify_sha256(
+        b"abc",
+        "BA7816BF8F01CFEA414140DE5DAE2223B00361A396177A9CB410FF61F20015AD"
+    ));
+    assert!(!verify_sha256(
+        b"abd",
+        "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+    ));
+
+    assert!(is_newer_version("1.0.0", "v1.0.1"));
+    assert!(is_newer_version("1.0.0", "v1.1.0"));
+    assert!(is_newer_version("1.0.9", "v2.0.0"));
+    assert!(!is_newer_version("1.1.0", "v1.1.0"));
+    assert!(!is_newer_version("1.1.0", "v1.0.9"));
+    assert!(!is_newer_version("1.0.0", "v1.1.0-beta.1"));
+
+    assert!(is_allowed_download_url("https://github.com/amir-azzam/TuckIsland/releases/download/v1.1.0/tuck-island-windows-x86_64.exe"));
+    assert!(is_allowed_download_url("https://objects.githubusercontent.com/some/path"));
+    assert!(!is_allowed_download_url("http://github.com/amir-azzam/TuckIsland/releases/download/v1.1.0/a.exe"));
+    assert!(!is_allowed_download_url("https://evil.example.com/a.exe"));
+    assert_eq!(
+        parse_https_url("https://api.github.com/repos/amir-azzam/TuckIsland/releases/latest"),
+        Some(("api.github.com".to_string(), 443, "/repos/amir-azzam/TuckIsland/releases/latest".to_string()))
+    );
+
+    let json = concat!(
+        "{",
+        "\"tag_name\":\"v1.2.0\",",
+        "\"draft\":false,",
+        "\"prerelease\":false,",
+        "\"assets\":[",
+        "{\"name\":\"tuck-island-windows-x86_64.exe\",\"browser_download_url\":\"https://github.com/amir-azzam/TuckIsland/releases/download/v1.2.0/tuck-island-windows-x86_64.exe\"},",
+        "{\"name\":\"SHA256SUMS.txt\",\"browser_download_url\":\"https://github.com/amir-azzam/TuckIsland/releases/download/v1.2.0/SHA256SUMS.txt\"}",
+        "]",
+        "}"
+    );
+    let parsed = parse_release_json(json, "1.0.0").expect("should find update");
+    assert_eq!(parsed.tag, "v1.2.0");
+    assert!(parse_release_json(json, "1.2.0").is_none());
+
+    let sums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  tuck-island@amir-azzam.github.io.shell-extension.zip\nba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad  tuck-island-windows-x86_64.exe\n";
+    assert_eq!(
+        parse_sha256sums(sums, WINDOWS_ASSET_NAME).as_deref(),
+        Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")
+    );
+}

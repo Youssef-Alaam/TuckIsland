@@ -9,6 +9,8 @@ pub mod win32_probe;
 #[cfg(windows)]
 pub mod win32_system;
 #[cfg(windows)]
+pub mod win32_updater;
+#[cfg(windows)]
 pub mod win32_window;
 
 #[cfg(windows)]

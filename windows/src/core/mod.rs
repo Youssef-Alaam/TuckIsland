@@ -5,3 +5,4 @@ pub mod island;
 pub mod spectrum;
 pub mod tokens;
 pub mod tuck;
+pub mod updater;

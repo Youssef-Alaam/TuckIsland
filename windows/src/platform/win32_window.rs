@@ -7,7 +7,8 @@ use std::time::Instant;
 use tiny_skia::Pixmap;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{
-    GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT, POINT, SIZE, WPARAM,
+    CloseHandle, GetLastError, COLORREF, ERROR_ALREADY_EXISTS, HINSTANCE, HWND, LPARAM, LRESULT,
+    POINT, SIZE, WPARAM,
 };
 use windows::Win32::Graphics::Gdi::{
     CreateCompatibleDC, CreateDIBSection, DeleteDC, DeleteObject, GetDC, ReleaseDC, SelectObject,
@@ -57,6 +58,7 @@ use crate::platform::win32_system::{
     set_volume, switch_keyboard_layout, toggle_autostart, toggle_mute, write_clipboard_text,
     AudioWaveCapture,
 };
+use crate::platform::win32_updater::{cleanup_previous_binary, relaunch_current_exe, AutoUpdater};
 use crate::render::ui::{FrameContext, HitAction, HitZone, Renderer};
 
 const TIMER_TUCK: usize = 1;
@@ -65,12 +67,17 @@ const TIMER_WAKE: usize = 3;
 const HOTKEY_TOGGLE: i32 = 1;
 const WM_TRAY: u32 = WM_APP + 1;
 const WM_DROP: u32 = WM_APP + 2;
+const WM_UPDATE_READY: u32 = WM_APP + 3;
 const WAVE_TIMER_MS: u32 = 33;
 const PROBE_EVERY_MS: i64 = 4_000;
 const SEEK_SETTLE_MS: i64 = 1_500;
+const UPDATE_FIRST_DELAY_MS: i64 = 15_000;
+const UPDATE_INTERVAL_MS: i64 = 86_400_000;
 
 const MENU_TOGGLE: usize = 1001;
 const MENU_AUTOSTART: usize = 1002;
+const MENU_AUTO_UPDATE: usize = 1003;
+const MENU_CHECK_UPDATE: usize = 1004;
 const MENU_TUCK_AUTO: usize = 1010;
 const MENU_TUCK_BASE: usize = 1011;
 const MENU_EXIT: usize = 1099;
@@ -104,6 +111,10 @@ struct AppRuntime {
     paused_media_expired: bool,
     drops: Receiver<DropEvent>,
     typing_over: Option<HWND>,
+    auto_update: bool,
+    updater: AutoUpdater,
+    next_update_check_ms: i64,
+    relaunch_after_update: bool,
 }
 
 impl AppRuntime {
@@ -156,6 +167,10 @@ impl AppRuntime {
             paused_media_expired: false,
             drops,
             typing_over: None,
+            auto_update: cfg.auto_update,
+            updater: AutoUpdater::default(),
+            next_update_check_ms: now_unix_ms() + UPDATE_FIRST_DELAY_MS,
+            relaunch_after_update: false,
         }
     }
 
@@ -253,6 +268,7 @@ impl AppRuntime {
             tuck_override: self.tuck_override,
             pinned_apps: self.state.pinned_apps.clone(),
             todos: self.state.todos.clone(),
+            auto_update: self.auto_update,
         };
         cfg.save();
     }
@@ -320,6 +336,10 @@ impl AppRuntime {
 
     fn poll_system(&mut self) {
         let now_ms = now_unix_ms();
+        if self.auto_update && now_ms >= self.next_update_check_ms {
+            self.next_update_check_ms = now_ms + UPDATE_INTERVAL_MS;
+            self.updater.trigger(self.hwnd, WM_UPDATE_READY);
+        }
         self.read_feed(now_ms);
         let fs_now = is_fullscreen_active(self.hwnd);
         if fs_now != self.state.fullscreen {
@@ -563,6 +583,8 @@ impl AppRuntime {
             };
             add_item(MENU_TOGGLE, "Toggle Tuck Island (Win+Alt+I)", false);
             add_item(MENU_AUTOSTART, "Start with Windows", is_autostart_enabled());
+            add_item(MENU_AUTO_UPDATE, "Auto-update", self.auto_update);
+            add_item(MENU_CHECK_UPDATE, "Check for updates now", false);
             let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
             add_item(MENU_TUCK_AUTO, "Tuck: Auto", self.tuck_override.is_none());
             for (i, &anim) in TuckAnim::ALL.iter().enumerate() {
@@ -582,6 +604,15 @@ impl AppRuntime {
                 self.state.toggle();
             } else if id == MENU_AUTOSTART {
                 let _ = toggle_autostart();
+            } else if id == MENU_AUTO_UPDATE {
+                self.auto_update = !self.auto_update;
+                if self.auto_update {
+                    self.next_update_check_ms = now_ms + UPDATE_FIRST_DELAY_MS;
+                }
+                self.save_config();
+            } else if id == MENU_CHECK_UPDATE {
+                self.next_update_check_ms = now_ms + UPDATE_INTERVAL_MS;
+                self.updater.trigger(self.hwnd, WM_UPDATE_READY);
             } else if id == MENU_TUCK_AUTO {
                 self.tuck_override = None;
                 self.save_config();
@@ -797,6 +828,11 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
             }
             LRESULT(0)
         }
+        WM_UPDATE_READY => {
+            app.relaunch_after_update = true;
+            let _ = DestroyWindow(hwnd);
+            LRESULT(0)
+        }
         WM_DESTROY => {
             let _ = RevokeDragDrop(hwnd);
             let _ = KillTimer(hwnd, TIMER_TUCK);
@@ -812,10 +848,12 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam:
 
 pub fn run_event_loop() -> Result<(), String> {
     unsafe {
-        let _single = CreateMutexW(None, false, w!("Local\\TuckIslandWindow")).map_err(|e| e.to_string())?;
+        let single = CreateMutexW(None, false, w!("Local\\TuckIslandWindow")).map_err(|e| e.to_string())?;
         if GetLastError() == ERROR_ALREADY_EXISTS {
+            let _ = CloseHandle(single);
             return Ok(());
         }
+        cleanup_previous_binary();
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
         OleInitialize(None).map_err(|e| e.to_string())?;
         let hinst: HINSTANCE = GetModuleHandleW(None).map_err(|e| e.to_string())?.into();
@@ -880,7 +918,13 @@ pub fn run_event_loop() -> Result<(), String> {
         }
 
         let _ = Shell_NotifyIconW(NIM_DELETE, &nid);
+        let should_relaunch = runtime.relaunch_after_update;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, 0);
+        drop(runtime);
+        let _ = CloseHandle(single);
+        if should_relaunch {
+            relaunch_current_exe();
+        }
         Ok(())
     }
 }

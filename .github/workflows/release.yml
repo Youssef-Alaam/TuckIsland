@@ -1,0 +1,108 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag such as v1.1.0
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  build-linux:
+    runs-on: ubuntu-latest
+    container: registry.fedoraproject.org/fedora:43
+    steps:
+      - name: Install Linux packaging dependencies
+        run: dnf install -y --setopt=install_weak_deps=False bash git-core nodejs gjs glib2 gnome-shell zip unzip
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Run quality and test gates
+        run: |
+          node scripts/check-no-comments.mjs
+          node scripts/check-unslop.mjs
+          node scripts/run-tests.mjs
+      - name: Build GNOME and Plasma packages
+        run: |
+          bash scripts/package.sh --out-dir dist
+          bash scripts/package-plasma.sh --out-dir dist
+      - name: Upload Linux release artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-packages
+          path: |
+            dist/tuck-island@amir-azzam.github.io.shell-extension.zip
+            dist/io.github.amir_azzam.tuckisland.plasmoid
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - name: Resolve release version
+        id: ver
+        shell: pwsh
+        run: |
+          $tag = if ("${{ inputs.tag }}" -ne "") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $ver = $tag -replace '^v', ''
+          "version=$ver" | Out-File -FilePath $env:GITHUB_OUTPUT -Append
+      - name: Run Rust tests
+        env:
+          TUCK_RELEASE_VERSION: ${{ steps.ver.outputs.version }}
+        run: cargo test --locked --manifest-path windows/Cargo.toml
+      - name: Build Windows release executable
+        env:
+          TUCK_RELEASE_VERSION: ${{ steps.ver.outputs.version }}
+        run: |
+          cargo build --release --locked --manifest-path windows/Cargo.toml
+          Copy-Item windows/target/release/tuck-island.exe windows/target/release/tuck-island-windows-x86_64.exe
+      - name: Upload Windows release artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-package
+          path: windows/target/release/tuck-island-windows-x86_64.exe
+
+  publish:
+    runs-on: ubuntu-latest
+    needs: [build-linux, build-windows]
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+      - name: Generate SHA256SUMS.txt
+        run: |
+          cd release-assets
+          sha256sum \
+            tuck-island@amir-azzam.github.io.shell-extension.zip \
+            io.github.amir_azzam.tuckisland.plasmoid \
+            tuck-island-windows-x86_64.exe > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+      - name: Publish GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "${{ github.repository }}" >/dev/null 2>&1; then
+            gh release upload "$TAG" --repo "${{ github.repository }}" --clobber \
+              release-assets/tuck-island@amir-azzam.github.io.shell-extension.zip \
+              release-assets/io.github.amir_azzam.tuckisland.plasmoid \
+              release-assets/tuck-island-windows-x86_64.exe \
+              release-assets/SHA256SUMS.txt
+          else
+            gh release create "$TAG" --repo "${{ github.repository }}" \
+              --title "Tuck Island $TAG" \
+              --generate-notes \
+              release-assets/tuck-island@amir-azzam.github.io.shell-extension.zip \
+              release-assets/io.github.amir_azzam.tuckisland.plasmoid \
+              release-assets/tuck-island-windows-x86_64.exe \
+              release-assets/SHA256SUMS.txt
+          fi

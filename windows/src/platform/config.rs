@@ -5,6 +5,10 @@ use crate::core::collections::{PinnedApp, TodoItem};
 use crate::core::tokens::UtilityWidget;
 use crate::core::tuck::TuckAnim;
 
+fn default_auto_update() -> bool {
+    true
+}
+
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct AppConfig {
     pub enable_tuck: bool,
@@ -14,6 +18,8 @@ pub struct AppConfig {
     pub tuck_override: Option<TuckAnim>,
     pub pinned_apps: Vec<PinnedApp>,
     pub todos: Vec<TodoItem>,
+    #[serde(default = "default_auto_update")]
+    pub auto_update: bool,
 }
 
 impl Default for AppConfig {
@@ -26,6 +32,7 @@ impl Default for AppConfig {
             tuck_override: None,
             pinned_apps: Vec::new(),
             todos: Vec::new(),
+            auto_update: true,
         }
     }
 }

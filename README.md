@@ -93,7 +93,15 @@ cargo build --release
 .\target\release\tuck-island.exe
 ```
 
-GitHub Actions (`windows-latest`) also compiles `tuck-island.exe` automatically on every push to `main` as a downloadable artifact (`tuck-island-windows-x86_64`).
+GitHub Actions (`windows-latest`) also compiles `tuck-island.exe` automatically on every push to `main` as a downloadable artifact (`tuck-island-windows-x86_64`), and GitHub Releases publish versioned packages with `SHA256SUMS.txt`.
+
+## Automatic Updates
+
+All three platforms check GitHub Releases for newer stable versions and verify every download against `SHA256SUMS.txt` before applying:
+
+- **Windows (`tuck-island.exe`):** Checks GitHub Releases in the background on startup and every 24 hours via WinHTTP, verifies SHA-256, atomically replaces the executable, and relaunches cleanly. Toggle **Auto-update** or trigger **Check for updates now** from the system tray menu.
+- **Linux (GNOME Shell & KDE Plasma 6):** `scripts/install.sh` and `scripts/install-plasma.sh` install a lightweight daily `systemd --user` timer (`tuck-island-update.timer`) outside the extension/plasmoid packages (keeping E.G.O. and KDE Store bundles clean). Pass `--no-autoupdate` during install to opt out, run `bash scripts/update.sh` manually at any time, or disable the timer with `bash scripts/update.sh --disable-timer`.
+- **Publishing a release:** Push a version tag (for example `git tag v1.1.0 && git push origin v1.1.0`). `.github/workflows/release.yml` automatically builds and publishes the GNOME `.zip`, KDE `.plasmoid`, Windows `.exe`, and `SHA256SUMS.txt`.
 
 ## Using the island
 
