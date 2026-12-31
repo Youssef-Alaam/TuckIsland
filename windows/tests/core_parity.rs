@@ -375,3 +375,23 @@ fn a_paused_feed_reads_nothing_and_returns_without_popups() {
     assert!(!may_read(true, &mut first));
     assert!(may_read(false, &mut first) && first);
 }
+
+#[cfg(windows)]
+#[test]
+fn clear_all_removes_only_the_listed_notifications() {
+    use tuck_island::platform::win32_notifications::toast_ids;
+    let mut s = IslandState::default();
+    for id in 0..45 {
+        s.list_notification(NotificationItem {
+            id: id.to_string(),
+            app: "App".into(),
+            title: "Title".into(),
+            body: String::new(),
+            icon: "bell".into(),
+            at_ms: id,
+        });
+    }
+    let ids = toast_ids(&s.notifications);
+    assert_eq!(ids.len(), 20);
+    assert!(ids.iter().all(|&id| id >= 25));
+}

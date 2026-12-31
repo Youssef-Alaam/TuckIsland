@@ -533,7 +533,7 @@ impl AppRuntime {
                 self.state.dismiss_notification(&id);
             }
             HitAction::ClearNotifications => {
-                self.feed.clear();
+                self.feed.clear(&self.state.notifications);
                 self.state.clear_notifications();
             }
             HitAction::TimerStart(mins) => self.state.start_timer(mins, now_ms),

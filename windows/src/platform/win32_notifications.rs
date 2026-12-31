@@ -26,7 +26,7 @@ pub enum FeedEvent {
 
 enum FeedCommand {
     Dismiss(u32),
-    Clear,
+    Clear(Vec<u32>),
 }
 
 pub struct NotificationFeed {
@@ -61,9 +61,13 @@ impl NotificationFeed {
         }
     }
 
-    pub fn clear(&self) {
-        let _ = self.commands.send(FeedCommand::Clear);
+    pub fn clear(&self, listed: &[NotificationItem]) {
+        let _ = self.commands.send(FeedCommand::Clear(toast_ids(listed)));
     }
+}
+
+pub fn toast_ids(listed: &[NotificationItem]) -> Vec<u32> {
+    listed.iter().filter_map(|item| item.id.parse().ok()).collect()
 }
 
 pub fn may_read(paused: bool, first: &mut bool) -> bool {
@@ -100,8 +104,10 @@ fn listen(
             Ok(FeedCommand::Dismiss(id)) => {
                 let _ = listener.RemoveNotification(id);
             }
-            Ok(FeedCommand::Clear) => {
-                let _ = listener.ClearNotifications();
+            Ok(FeedCommand::Clear(ids)) => {
+                for id in ids {
+                    let _ = listener.RemoveNotification(id);
+                }
             }
             Err(RecvTimeoutError::Timeout) => {}
             Err(RecvTimeoutError::Disconnected) => return Ok(()),
