@@ -75,3 +75,45 @@ SOFTWARE.
 
 From the Windows version of Tuck Island (GPL-3.0-or-later, amir-azzam/TuckIsland, commit 3b3e72b), as ideas written anew:
 choosing what Tuck does from the tray menu, paused music that stays in the pill for 45 seconds, pinning an app by dropping it on the island, and saying what a drop will do before it is let go.
+
+## Muelle
+https://github.com/crafter-station/Muelle. The curve by which the dock's icons grow and glide apart under the mouse (`src/core/dock.rs`).
+
+```
+MIT License
+
+Copyright (c) 2026 Muelle contributors
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
+```
+
+## Widgets
+The idea of noticing "Show desktop" through the desktop's place in the window order is Rainmeter's (https://github.com/rainmeter/rainmeter, GPL-2.0); written
+anew, no code copied. Prayer times come from api.aladhan.com, only while that widget is on.
+
+## DynamicNotchKit
+https://github.com/MrKai77/DynamicNotchKit (MIT, Copyright (c) 2025 Kai Azim). The idea of the outline of the notch, a concave shoulder at the edge and a round foot, drawn anew in `src/ui/notch.rs`. No code taken.
+
+## windows-capture
+https://github.com/NiiightmareXD/windows-capture (MIT). Its public description was read for the usual shape of a screen recorder; `src/sys/record` is written on the `windows` crate. No code taken.
+
+## Desktop companions
+For Tuck's trips the behaviour of Shimeji-ee (https://github.com/gil/shimeji-ee, BSD style licence) was read: a fall with air drag, feet that lag behind the mouse when
+carried, riding on what one stands on; and of desktopPet (https://github.com/Adrianotiger/desktopPet, MIT): looking for full-screen windows. Written anew in
+`src/core/life.rs`. No code and no characters taken.

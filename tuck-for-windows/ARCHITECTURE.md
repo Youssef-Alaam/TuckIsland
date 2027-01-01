@@ -4,6 +4,7 @@
 - `data/` the user's things on disk and from the web.
 - `ui/` the island: window, drawing, pages, settings. The only part that draws. `gfx.rs` is the canvas: our own shapes in plain memory, Windows' letters; `paint.rs` a pen for
   curves, strokes and nested transforms; `slot.rs` where the character meets the island; `tuck/` the character.
+  `out.rs` is his window while he is away from the notch, on a thread that lives as long; where he goes and why is `core/life.rs`.
 - `bus.rs` services send `Event`s from their own threads; the window thread takes them. Services never touch the UI.
 
 ## Rules
