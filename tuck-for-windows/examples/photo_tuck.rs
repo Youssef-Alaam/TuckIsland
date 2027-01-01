@@ -44,7 +44,7 @@ fn frame(g: &Gfx, him: &mut dyn Character, mood: Mood, age: f64) {
     g.outline(PILL.inset(0.5), 18.0, 1.0, Color(1.0, 1.0, 1.0, 0.07));
     let (out, wide) = (him.outside(), him.width(mood));
     if !out { g.clip(PILL, 18.0, 1.0); }
-    him.draw(g, Rect::new(PILL.right() - wide, PILL.y, wide, PILL.h), Look { mood, age, beat: 0.0, look: (0.0, 0.0), pill: PILL, free: PILL.x });
+    him.draw(g, Rect::new(PILL.right() - wide, PILL.y, wide, PILL.h), Look { mood, age, beat: 0.0, look: (0.0, 0.0), pill: PILL, free: PILL.x, seated: None });
     if !out { g.unclip(); }
     g.present().unwrap();
 }

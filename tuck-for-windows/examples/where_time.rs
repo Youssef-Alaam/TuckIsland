@@ -16,6 +16,6 @@ fn main() {
     for m in [Mood::Awake, Mood::Dance, Mood::Read, Mood::Nap] {
         let mut c = character(); c.settle(m);
         let mut age = 8.0; let who = Rect::new(430.0, 14.0, 40.0, 32.0);
-        run(&format!("Tuck, {m:?}"), &mut |g, k| { age += 1.0 / 30.0; c.draw(g, who, Look { mood: m, age, beat: (k as f32 * 0.4).sin().abs(), look: (0.2, 0.1), pill: r, free: 330.0 }); });
+        run(&format!("Tuck, {m:?}"), &mut |g, k| { age += 1.0 / 30.0; c.draw(g, who, Look { mood: m, age, beat: (k as f32 * 0.4).sin().abs(), look: (0.2, 0.1), pill: r, free: 330.0, seated: None }); });
     }
 }

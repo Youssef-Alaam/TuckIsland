@@ -7,17 +7,18 @@ use windows::Win32::Foundation::HWND;
 fn main() {
     let to = std::env::args().nth(1).expect("folder");
     for arabic in [false, true] {
-        for name in ["quiet", "music", "timer", "notice", "long", "private", "paused", "alarm", "open", "left", "level", "both", "voice", "film", "film-timer", "film-left", "download", "charger", "headphones", "kept", "turn", "name", "below", "below-turn"] {
+        for name in ["quiet", "music", "timer", "notice", "long", "private", "paused", "alarm", "open", "left", "level", "both", "voice", "film", "film-timer", "film-left", "download", "charger", "headphones", "kept", "turn", "name", "below", "below-turn", "docked", "docked-music", "docked-timer", "docked-voice"] {
             let mut set = Settings { language: if arabic { Language::Ar } else { Language::En }, ..Default::default() };
             if name.starts_with("below") { set.dots = Dots::Bottom; }
             if name.ends_with("left") { set.position.side = Side::Left; }
+            set.dock.on = name.starts_with("docked");
             let mut app = App::new(Arc::new(set), arabic);
             if name == "private" { let mut s = (*app.settings).clone(); s.notices.private = vec!["secret".into()]; app.settings = Arc::new(s); }
             sample::sample(&mut app);
             if name != "download" { app.downloads = Default::default(); }
             if !name.ends_with("timer") && name != "both" { app.timers = Default::default(); }
-            if name != "paused" && name != "music" && name != "open" && name != "both" && !name.starts_with("film") { app.media = Default::default(); app.audio.mic_in_use.clear(); }
-            if name == "voice" { app.audio.voice = Some(tuck::sys::audio::Voice { id: "zapfast.exe".into(), name: "ZapFast".into() }); }
+            if name != "paused" && !name.ends_with("music") && name != "open" && name != "both" && !name.starts_with("film") { app.media = Default::default(); app.audio.mic_in_use.clear(); }
+            if name.ends_with("voice") { app.audio.voice = Some(tuck::sys::audio::Voice { id: "zapfast.exe".into(), name: "ZapFast".into() }); }
             if let (true, Some(t)) = (name.starts_with("film"), &mut app.media.current) { t.video = true; }
             let louder = tuck::sys::audio::State { volume: 0.45, ..app.audio.clone() };
             app.control.bluetooth = Some(true);
