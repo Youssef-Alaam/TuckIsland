@@ -3,6 +3,8 @@
 //! (https://github.com/amir-azzam/TuckIsland, GPL-3.0-or-later). Ours: `Mood` to clip, the beat from the real music,
 //! eyes that follow the mouse, and the rests in which he keeps perfectly still so nothing is drawn.
 use super::mood::Mood;
+mod desk;
+pub use desk::Body;
 use std::f64::consts::{PI, TAU};
 
 pub const HOME: f64 = 121.0;
@@ -40,19 +42,19 @@ const BLINKS: [f64; 8] = [3.9, 5.7, 0.3, 6.4, 4.6, 7.1, 0.3, 5.2];
 const ACT_EVERY: f64 = 60.0;
 const ACTS: [Clip; 4] = [Clip::Wink, Clip::Breathe, Clip::Smile, Clip::Dance];
 /// He falls asleep for this many rounds of his own clip, then lies still and takes a breath now and then.
-const SLEEP_ROUNDS: u32 = 3;
+const SLEEP_ROUNDS: u32 = 1;
 const BREATH: f64 = 3.6;
-const BREATH_EVERY: f64 = 25.0;
+const BREATH_EVERY: f64 = 60.0;
 /// After this long nobody is watching any more.
-const DEEP: f64 = 900.0;
+const DEEP: f64 = 300.0;
 
 /// Everything about him that moves on a spring.
 #[allow(non_camel_case_types)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
-pub enum K { x, y, rot, tilt, s, lean, gx, gy, eL, eR, cL, cR, mc, mo, mw, mx, blush, bL, bR, lx, ly, rx, ry, ls, rs, grip, legs, hatK, pdy, prot, chair, rock, sit, lamp, lit, pull, reach, haul, book, open, bx, by, hold, phones }
+pub enum K { x, y, rot, tilt, s, lean, gx, gy, eL, eR, cL, cR, mc, mo, mw, mx, blush, bL, bR, lx, ly, rx, ry, ls, rs, grip, legs, hatK, pdy, prot, chair, rock, sit, lamp, lit, pull, reach, haul, book, open, bx, by, hold, phones, /** ours: turned to one side, radians */ side_on, /** how much longer his arms are */ stretch, /** heavy eyelids */ lid, /** what he holds up */ prop }
 use K::*;
-const COUNT: usize = phones as usize + 1;
+const COUNT: usize = prop as usize + 1;
 /// Rest, frequency, damping.
 const CHANNELS: [(f64, f64, f64); COUNT] = [
     (0.0, 3.2, 0.7), (0.0, 5.0, 0.62), (0.0, 3.4, 0.8), (0.0, 3.2, 0.5), (1.0, 5.0, 0.42), (1.0, 3.0, 0.75),
@@ -62,6 +64,7 @@ const CHANNELS: [(f64, f64, f64); COUNT] = [
     (0.0, 7.0, 0.95), (0.0, 5.0, 0.6), (250.0, 3.0, 1.0), (0.0, 10.0, 0.36), (0.0, 6.0, 0.42),
     (CHAIR_AWAY, 2.4, 0.9), (0.0, 1.25, 0.13), (0.0, 5.0, 0.9), (0.0, 3.4, 0.8), (0.0, 13.0, 0.9), (0.0, 9.0, 0.45), (0.0, 4.6, 0.9), (0.0, 6.0, 0.95),
     (0.0, 7.0, 0.8), (0.0, 4.2, 0.62), (9.0, 5.0, 0.8), (-1.0, 5.0, 0.8), (0.0, 5.0, 0.9), (0.0, 3.0, 0.62),
+    (0.0, 5.0, 0.85), (1.0, 7.0, 0.85), (0.0, 4.0, 1.0), (0.0, 5.0, 0.7),
 ];
 
 pub fn mix(a: f64, b: f64, t: f64) -> f64 { a + (b - a) * t }
@@ -77,7 +80,11 @@ impl Clip {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind { Note, Z, Ring, Tick, Click, Ting }
+pub enum Kind { Note, Z, Ring, Tick, Click, Ting, /** ours, on the desktop: a note and a Z that rise, dust, confetti */ Tune, Zz, Puff, Bit }
+/// Ours: what his body does out on the desktop (`core::life`). It replaces the clip.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum Act { #[default] None, Crouch, Leap, Fall, Land, Sit, Walk, Run, /** by his hands */ Hang, /** over an edge, up or down */ Haul, /** up a side */ Wall, Slide, /** lost his hold */ Tumble, /** sat down hard, shakes it off */ Dizzy, Carried,
+    Stand, Dance, Joy, Ring, Rain, Tired, Calm, Sleep, Point, Poke, /** out from behind a side */ Lean, /** over an edge from below */ Peek }
 /// Something that leaves him and fades: a note, a Z, a ring on the glass, sparks.
 #[derive(Clone, Copy, Debug)]
 pub struct Effect { pub kind: Kind, pub x: f64, pub y: f64, pub n: usize, pub age: f64, pub life: f64 }
@@ -111,6 +118,7 @@ impl Tempo {
 pub struct Tuck {
     pub clip: Clip, pub t: f64, dt: f64, debt: f64, mood: Option<Mood>,
     channels: [Channel; COUNT], pub yaw: f64, pub kick: f64, pub flip: f64, pub fx: Vec<Effect>, pub crown: (f64, f64), pub hat: [Bead; 3],
+    /** he sits on the notch's edge, his legs over it, while he has nothing else to do */ seated: Option<f64>, act: Act, /** the act is new and no step has posed it yet */ fresh: bool, body: Body, /** where hands and feet are held, from his feet, and how firmly */ pub hands: [(f64, f64, f64); 2], pub feet: [(f64, f64, f64); 2], /** where he heads: -1 left, 1 right */ face: f64,
     bass: f64, tempo: Tempo, beat_hit: bool, look: (f64, f64),
     /** seconds he has been in the open */ clock: f64, blink_at: f64, blink_left: f64, blinks: usize, act_at: f64, acts: usize, rounds: u32, asleep_at: f64, still_until: f64,
 }
@@ -120,7 +128,7 @@ impl Default for Tuck { fn default() -> Self { Self::new() } }
 impl Tuck {
     pub fn new() -> Self {
         let mut t = Self { clip: Clip::Smile, t: 0.0, dt: 0.0, debt: 0.0, mood: None, channels: CHANNELS.map(|(v, f, z)| Channel { v, d: 0.0, t: v, f, z }), yaw: 0.0, kick: 0.0, flip: 0.0, fx: vec![],
-            crown: (HOME, 9.8), hat: Default::default(), bass: 0.0, tempo: Tempo::new(), beat_hit: false, look: (0.0, 0.0), clock: 0.0, blink_at: 0.0, blink_left: 0.0, blinks: 0, act_at: ACT_EVERY, acts: 0, rounds: 0, asleep_at: 0.0, still_until: 0.0 };
+            crown: (HOME, 9.8), hat: Default::default(), bass: 0.0, tempo: Tempo::new(), beat_hit: false, look: (0.0, 0.0), clock: 0.0, blink_at: 0.0, blink_left: 0.0, blinks: 0, act_at: ACT_EVERY, acts: 0, rounds: 0, asleep_at: 0.0, still_until: 0.0, seated: None, act: Act::None, fresh: false, body: Body::default(), hands: [(0.0, 0.0, 0.0); 2], feet: [(-3.7, -0.7, 0.0), (3.7, -0.7, 0.0)], face: 1.0 };
         t.hat = TAIL_REST.map(|p| { let p = t.at(p.0, p.1); Bead { x: p.0, y: p.1, px: p.0, py: p.1 } });
         t
     }
@@ -133,6 +141,8 @@ impl Tuck {
             _ => {}
         }
     }
+    /// Sits down, so far below the edge his hands are on, or gets up.
+    pub fn sit(&mut self, on: Option<f64>) { if on != self.seated { self.seated = on; self.fresh = true; } }
     /// What he does about a mood. Coming back to `Awake` he greets whoever woke him; a knock or a peek that is as good
     /// as over ends by itself.
     pub fn follow(&mut self, mood: Mood) {
@@ -157,14 +167,14 @@ impl Tuck {
     }
     /// Things that start by themselves after a rest.
     fn wake(&mut self) {
-        if self.clip == Clip::Rest && self.mood.is_some() {
-            if self.clock >= self.act_at { self.act_at = self.clock + ACT_EVERY; let a = ACTS[self.acts % ACTS.len()]; self.acts += 1; self.play(a); }
+        if (self.act == Act::None || self.blinks_here()) && self.clip == Clip::Rest && self.mood.is_some() {
+            if self.act == Act::None && self.clock >= self.act_at { self.act_at = self.clock + ACT_EVERY; let a = ACTS[self.acts % ACTS.len()]; self.acts += 1; self.play(a); }
             else if self.clock >= self.blink_at { self.blink_left = BLINK; self.blink_at = self.clock + BLINKS[self.blinks % BLINKS.len()]; self.blinks += 1; }
         }
         if self.still_until > 0.0 && self.clock >= self.still_until && self.clock - self.asleep_at < DEEP { self.still_until = 0.0; }
     }
     /// Lying or standing with nothing on his mind.
-    fn idle(&self) -> bool { self.clip == Clip::Rest && self.blink_left <= 0.0 || self.still_until > 0.0 }
+    fn idle(&self) -> bool { !self.fresh && !self.busy() && (self.clip == Clip::Rest && self.blink_left <= 0.0 || self.still_until > 0.0) }
     /// Would the next picture differ from the last?
     pub fn moves(&self, look: (f64, f64)) -> bool {
         if !self.idle() || !self.fx.is_empty() { return true; }
@@ -175,11 +185,13 @@ impl Tuck {
     /// Seconds until he should be drawn again; `None`: only when something happens.
     pub fn next(&self, look: (f64, f64)) -> Option<f64> {
         if self.moves(look) { return Some(if matches!(self.clip, Clip::Breathe | Clip::Sleep) && self.t > 1.5 { CALM_FRAME } else { FRAME }); }
-        let at = if self.still_until > 0.0 { if self.still_until - self.asleep_at >= DEEP { return None; } self.still_until } else { self.act_at.min(self.blink_at) };
+        let at = if self.still_until > 0.0 { if self.still_until - self.asleep_at >= DEEP { return None; } self.still_until } else if self.act == Act::None { self.act_at.min(self.blink_at) } else if self.blinks_here() { self.blink_at } else { return None };
         Some((at - self.clock).max(0.0))
     }
     /// Some of him is below the pill.
-    pub fn outside(&self) -> bool { self.v(rot) > 0.05 || self.v(y) > 1.2 }
+    pub fn outside(&self) -> bool { self.act == Act::None && (self.v(rot) > 0.05 || self.v(y) > 1.2 || self.seated.is_some() && self.v(legs) > 0.05) }
+    /// Out on the desktop: nothing above him to bump his hat on.
+    pub fn free(&self) -> bool { self.act != Act::None }
 
     fn to(&mut self, k: K, t: f64) { self.channels[k as usize].t = t; }
     fn to_at(&mut self, k: K, t: f64, f: f64, z: f64) { let c = &mut self.channels[k as usize]; c.t = t; c.f = f; c.z = z; }
@@ -220,11 +232,18 @@ impl Tuck {
         for (c, (t, f, z)) in self.channels.iter_mut().zip(CHANNELS) { c.t = t; c.f = f; c.z = z; }
         self.yaw = 0.0; self.kick = 0.0; self.flip = 0.0;
         let t = self.t;
-        match self.clip {
+        self.fresh = false;
+        if self.act != Act::None { self.pose(t); } else { match self.clip {
             Clip::Rest => self.rest(), Clip::Breathe => self.breathe(t), Clip::Listen => self.listen(t), Clip::Read => self.read(t), Clip::Sleep => self.sleep(t),
             Clip::Dance => self.dance(t), Clip::Smile => self.smile(t), Clip::Wink => self.wink(t), Clip::Knock => self.knock(t), Clip::Sneak => self.sneak(t),
         }
+            if let Some(below) = self.seated {
+                if matches!(self.clip, Clip::Rest | Clip::Breathe | Clip::Smile | Clip::Wink) { self.set_at(4.0, 0.8, &[(legs, 1.7)]); }
+                if matches!(self.clip, Clip::Rest | Clip::Breathe) { self.set_at(4.0, 0.8, &[(lx, -10.0), (ly, -0.4 - below), (rx, 10.0), (ry, -0.4 - below)]); }
+            }
+        }
         for c in &mut self.channels { let w = c.f * TAU; c.d += (w * w * (c.t - c.v) - 2.0 * c.z * w * c.d) * dt; c.v += c.d * dt; }
+        self.reach_out(dt);
         self.swing_hat(dt);
         for e in &mut self.fx { e.age += dt; }
         self.fx.retain(|e| e.age < e.life);
@@ -241,7 +260,9 @@ impl Tuck {
         let stiff = self.v(hatK);
         let damp = (-6.5 * dt).exp();
         let root = self.at(0.2, -16.4);
-        self.crown = (root.0, root.1.max(CROWN_CEILING));
+        let free = self.free();
+        self.crown = (root.0, if free { root.1 } else { root.1.max(CROWN_CEILING) });
+        if free { self.trail(dt); }
         for i in 0..3 {
             let (rest_x, rest_y) = self.at(TAIL_REST[i].0, TAIL_REST[i].1);
             let pull_back = stiff * (1.5 - i as f64 * 0.35);
@@ -260,7 +281,9 @@ impl Tuck {
                 self.hat[i].x -= dx * extra; self.hat[i].y -= dy * extra;
                 if i > 0 { self.hat[i - 1].x += dx * extra; self.hat[i - 1].y += dy * extra; }
             }
-            for (b, top) in self.hat.iter_mut().zip(TAIL_CEILING) { b.y = b.y.max(top); }
+            if !free { for (b, top) in self.hat.iter_mut().zip(TAIL_CEILING) { b.y = b.y.max(top); } }
+            else if self.act != Act::Sleep { self.off_his_face(); }
+            else { for (b, r) in self.hat.iter_mut().zip([3.4, 2.6, 2.4]) { b.y = b.y.min(FLOOR - r); } }
         }
     }
 

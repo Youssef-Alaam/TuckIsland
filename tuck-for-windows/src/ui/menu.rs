@@ -80,7 +80,7 @@ impl Panel {
             let h = 46.0;
             let w = who.width(mood) * h / 36.0;
             let spot = Rect::new(r.cx() - w.min(r.w) / 2.0, r.y + 10.0, w.min(r.w), h);
-            let look = Look { mood, age, beat: 0.0, look: (0.0, 0.0), pill: r, free: r.x };
+            let look = Look { mood, age, beat: 0.0, look: (0.0, 0.0), pill: r, free: r.x, seated: None };
             g.clip(r, 12.0, 1.0);
             who.draw(g, spot, look);
             g.unclip();

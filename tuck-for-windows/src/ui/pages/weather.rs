@@ -205,6 +205,7 @@ impl Weather {
 
 impl Page for Weather {
     fn height(&self, _app: &App) -> f32 { CARD }
+    fn notch_height(&self, _app: &App) -> f32 { if self.week || self.changing { CARD } else { 184.0 } }
 
     /// The age of an old report.
     fn beat(&self, app: &App) -> Option<f64> { (app.weather.offline && current(app).is_some()).then_some(60.0) }

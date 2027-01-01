@@ -4,7 +4,7 @@ use super::gfx::*;
 use crate::core::mood::Mood;
 
 #[derive(Clone, Copy, Debug)]
-pub struct Look { pub mood: Mood, /** seconds in this mood */ pub age: f64, /** bass hit 0..1 while music plays */ pub beat: f32, /** where the mouse is from the character, -1..1 */ pub look: (f32, f32), /** the island's outline now */ pub pill: Rect, /** the pill is free from here to it */ pub free: f32 }
+pub struct Look { pub mood: Mood, /** seconds in this mood */ pub age: f64, /** bass hit 0..1 while music plays */ pub beat: f32, /** where the mouse is from the character, -1..1 */ pub look: (f32, f32), /** the island's outline now */ pub pill: Rect, /** the pill is free from here to it */ pub free: f32, /** on an edge: he sits there, so far below it (his feet's floor, of 28 for all of him), his hands on it */ pub seated: Option<f32> }
 
 pub trait Character {
     /// Draw inside `r` (it stands on the bottom edge), and in the free part of the pill beside it. While `outside`, it may

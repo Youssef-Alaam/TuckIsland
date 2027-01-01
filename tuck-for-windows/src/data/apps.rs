@@ -51,6 +51,11 @@ impl Apps {
 }
 impl Drop for Apps { fn drop(&mut self) { let _ = self.ask.send(Ask::Stop); } }
 const FOLDER: &str = "shell:AppsFolder\\";
+/// A Start menu entry by its id, if there is one.
+pub fn entry(id: &str) -> Option<crate::core::dock::Pin> { unsafe {
+    let i: IShellItem = SHCreateItemFromParsingName(&HSTRING::from(id), None).ok()?;
+    Some(crate::core::dock::Pin { id: id.into(), name: name(&i, SIGDN_NORMALDISPLAY)?, exe: crate::sys::running::target(id) })
+} }
 fn is_web(url: &str) -> bool {
     let l = url.to_ascii_lowercase();
     (l.starts_with("https://") || l.starts_with("http://")) && !url.contains(|c: char| c.is_whitespace() || c.is_control() || c == '"')
@@ -59,11 +64,12 @@ fn is_settings(page: &str) -> bool {
     page.strip_prefix("ms-settings:").is_some_and(|p| p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.?=&".contains(c)))
 }
 /// COM on this thread for as long as it lives.
-struct Com;
-impl Com { fn new() -> Self { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); } Com } }
+pub struct Com;
+#[allow(clippy::new_without_default)]
+impl Com { pub fn new() -> Self { unsafe { let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE); } Com } }
 impl Drop for Com { fn drop(&mut self) { unsafe { CoUninitialize() } } }
 /// On a thread of its own: starting an app can take seconds.
-fn open(what: String) {
+pub fn open(what: String) {
     let _ = std::thread::Builder::new().name("tuck-open".into()).spawn(move || unsafe {
         let _com = Com::new();
         let file = HSTRING::from(what);
@@ -103,7 +109,7 @@ unsafe fn name(i: &IShellItem, kind: SIGDN) -> Option<String> { unsafe {
     s.filter(|s| !s.trim().is_empty())
 } }
 /// Everything in the Start menu's "All apps": programs and Store apps alike.
-fn list() -> windows::core::Result<Vec<App>> { unsafe {
+pub fn list() -> windows::core::Result<Vec<App>> { unsafe {
     const APPS_FOLDER: GUID = GUID::from_u128(0x1e87508d_89c2_42f0_8a7e_645a0f50ca58);
     let folder: IShellItem = SHGetKnownFolderItem(&APPS_FOLDER, KF_FLAG_DEFAULT, None)?;
     let all: IEnumShellItems = folder.BindToHandler(None, &BHID_EnumItems)?;
@@ -124,13 +130,18 @@ fn wanted(name: &str, id: &str) -> bool {
     let n = fold(name);
     !["uninstall", "الغاء تثبيت", "ازاله تثبيت", "الغاء التثبيت"].iter().any(|u| n.contains(u)) && !is_web(id)
 }
-fn icon(id: &str, size: u32) -> Option<Image> { unsafe {
+pub fn icon(id: &str, size: u32) -> Option<Image> { unsafe {
     let item: IShellItemImageFactory = SHCreateItemFromParsingName(&HSTRING::from(id), None).ok()?;
     let bmp = item.GetImage(SIZE { cx: size as i32, cy: size as i32 }, SIIGBF_ICONONLY).ok()?;
     let img = image_of(bmp, false, 4 * 1024 * 1024);
     let _ = DeleteObject(bmp.into());
     img
 } }
+/// For the dock: the largest real picture, on a canvas of `n` pixels, as large to the eye as the others.
+pub fn dock_icon(id: &str, n: u32) -> Option<Image> {
+    let (w, h, p) = crate::core::icon::best(|s| icon(id, s).map(|i| (i.w, i.h, i.bgra.to_vec())))?;
+    Some(Image { w: n, h: n, bgra: Arc::new(crate::core::icon::even(w, h, &p, n)) })
+}
 fn score(name: &str, q: &str) -> u32 {
     let words = || name.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty());
     if name == q { 100 } else if name.starts_with(q) { 80 } else if words().any(|w| w.starts_with(q)) { 60 }

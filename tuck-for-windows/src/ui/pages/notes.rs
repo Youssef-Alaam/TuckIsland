@@ -55,6 +55,7 @@ impl Notes {
 
 impl Page for Notes {
     fn height(&self, _app: &App) -> f32 { CARD }
+    fn notch_height(&self, app: &App) -> f32 { if app.notes.is_empty() { 110.0 } else { (app.notes.iter().map(|n| self.card(n) + GAP).sum::<f32>() - GAP + 40.0).min(300.0) } }
     fn beat(&self, app: &App) -> Option<f64> { if app.notes.is_empty() { None } else { Some(60.0) } }
     fn shown(&mut self, app: &mut App) { self.edit = None; self.new = app.drafts.remove("notes").unwrap_or_default(); }
     fn leaving(&mut self, app: &mut App) {
@@ -67,7 +68,7 @@ impl Page for Notes {
             self.new.clear();
         }
         if self.edit.as_ref().is_some_and(|e| !app.notes.iter().any(|n| n.id == e.0)) { self.edit = None; }
-        let list = Rect::new(r.x, r.y, r.w, r.h - 36.0);
+        let list = Rect::new(r.x, r.y, r.w, r.h - if app.notch() { 40.0 } else { 36.0 });
         if app.notes.is_empty() { ui.empty(list, "No notes yet. Type one below."); return; }
 
         // measured for the narrower card, the one beside a scroll thumb

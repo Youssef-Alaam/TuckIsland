@@ -92,16 +92,30 @@ impl<'a> Ui<'a> {
     pub fn wake_in(&mut self, d: Duration) { let t = Instant::now() + d; self.m.wake = Some(self.m.wake.map_or(t, |w| w.min(t))); }
     pub fn again(&mut self) { self.m.again = true; }
 
+    /// Where a rectangle of the page really lies, for what draws by itself.
+    pub fn place(&self, r: Rect) -> Rect { self.at(r) }
+
     // ---- plain drawing
-    pub fn rect(&self, r: Rect, radius: f32, c: Color) { self.g.rect(self.at(r), radius, c); }
-    pub fn text(&self, s: &str, r: Rect, t: Text) { self.g.text(s, self.at(r), t); }
+    pub fn rect(&self, r: Rect, radius: f32, c: Color) { self.g.rect(self.at(r), radius, self.skin(c)); }
+    pub fn text(&self, s: &str, r: Rect, t: Text) { self.g.text(s, self.at(r), Text { color: self.skin(t.color), ..t }); }
+    /// On the notch, whose ground has a colour: the greys become white one can see through, and white says what is chosen.
+    fn skin(&self, c: Color) -> Color {
+        if !self.g.tinted.get() { return c; }
+        let is = |k: Color| (c.0, c.1, c.2) == (k.0, k.1, k.2);
+        let white = |a: f32| Color::hex(0xFFFFFF).a(a * c.3);
+        if is(TILE) { white(0.08) } else if is(TILE_HOT) { white(0.14) } else if is(LINE) { white(0.17) } else if is(FAINT) { white(0.30) } else if is(SOFT) { white(0.64) } else if is(ACCENT) || is(ACCENT_HOT) { TEXT.a(c.3) } else { c }
+    }
+    /// A time in dots.
+    pub fn dots(&self, s: &str, r: Rect, c: Color) { super::notch::dots(self.g, s, self.at(r), self.skin(c)); }
+    /// A circle's edge.
+    pub fn hoop(&self, r: Rect, width: f32, c: Color) { self.g.outline(self.at(r), r.w / 2.0, width, self.skin(c)); }
     /// Translates, then draws.
-    pub fn label(&self, english: &str, r: Rect, t: Text) { self.g.text(self.t(english), self.at(r), t); }
-    pub fn icon(&self, glyph: char, r: Rect, size: f32, c: Color) { self.g.icon(glyph, self.at(r), size, c); }
+    pub fn label(&self, english: &str, r: Rect, t: Text) { self.text(self.t(english), r, t); }
+    pub fn icon(&self, glyph: char, r: Rect, size: f32, c: Color) { self.g.icon(glyph, self.at(r), size, self.skin(c)); }
     pub fn image(&self, i: &Image, r: Rect, radius: f32) { self.g.image(i, self.at(r), radius, 1.0); }
-    pub fn ring(&self, r: Rect, width: f32, t: f32, c: Color) { let r = self.at(r); self.g.ring(r.cx(), r.cy(), r.w / 2.0 - width / 2.0, width, t, c); }
-    pub fn circle(&self, r: Rect, c: Color) { let r = self.at(r); self.g.circle(r.cx(), r.cy(), r.w / 2.0, c); }
-    pub fn line(&self, x: f32, y: f32, w: f32) { let r = self.at(Rect::new(x, y, w, 1.0)); self.g.rect(r, 0.0, LINE); }
+    pub fn ring(&self, r: Rect, width: f32, t: f32, c: Color) { let r = self.at(r); self.g.ring(r.cx(), r.cy(), r.w / 2.0 - width / 2.0, width, t, self.skin(c)); }
+    pub fn circle(&self, r: Rect, c: Color) { let r = self.at(r); self.g.circle(r.cx(), r.cy(), r.w / 2.0, self.skin(c)); }
+    pub fn line(&self, x: f32, y: f32, w: f32) { self.rect(Rect::new(x, y, w, 1.0), 0.0, LINE); }
 
     /// For the live test: where the things to press are.
     fn spot(&mut self, i: Id, r: Rect) {
@@ -226,7 +240,7 @@ impl<'a> Ui<'a> {
             }
         }
         self.rect(r, 8.0, TILE);
-        if has { self.g.outline(self.at(r), 8.0, 1.0, ACCENT); }
+        if has { self.g.outline(self.at(r), 8.0, 1.0, self.skin(ACCENT)); }
         let inner = Rect::new(r.x + 10.0, r.y, r.w - 20.0, r.h);
         if value.is_empty() { self.label(hint, if has { Rect { x: inner.x + 5.0, ..inner } } else { inner }, Text { color: SOFT, ..BODY }); }
         // the end of a long line stays in sight

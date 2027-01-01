@@ -1,6 +1,6 @@
 pub const WORDS: super::Words = &[
     ("Updates are not set up in this version.", "التحديثات مش متفعلة في النسخة دي."),
-    ("General", "عام"),
+    ("General", "عام"), ("Shape", "الشكل"), ("Notch", "نوتش"), ("Floating island", "جزيرة عايمة"),
     ("Language", "اللغة"),
     ("Auto", "تلقائي"), ("Put it back in the middle", "رجّعها في النص"), ("Page dots", "نقاط الصفحات"),
     ("Start with Windows", "التشغيل مع ويندوز"),
@@ -20,6 +20,7 @@ pub const WORDS: super::Words = &[
     ("Timers", "المؤقتات"),
     ("To-do", "المهام"),
     ("Notes", "الملاحظات"),
+    ("Tuck on the desktop", "توك على سطح المكتب"), ("Lively", "نشيط"), ("Calm", "هادئ"), ("Stays home", "يبقى في مكانه"),
     ("Clipboard", "الحافظة"),
     ("Shelf", "الرف"),
     ("Apps", "التطبيقات"),

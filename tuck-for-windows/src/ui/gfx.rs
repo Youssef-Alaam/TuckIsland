@@ -64,12 +64,13 @@ pub fn runs_left(s: &str, otherwise: bool) -> bool {
     s.chars().find_map(|c| match c as u32 { 0x590..=0x8FF | 0xFB1D..=0xFDFF | 0xFE70..=0xFEFF | 0x202B | 0x2067 => Some(true), _ if c.is_alphabetic() || matches!(c as u32, 0x202A | 0x2066) => Some(false), _ => None }).unwrap_or(otherwise)
 }
 
-/// Inter, carried inside the program, and what Windows has for the letters it lacks. Made once.
-struct Fonts { write: IDWriteFactory5, inter: IDWriteFontCollection1, rest: IDWriteFontFallback, /** figures of one width */ tabular: IDWriteTypography }
+/// Inter, carried inside the program, and what Windows has for the letters it lacks. Made once for a thread, and given back
+/// with the last canvas there that writes.
+struct Fonts { write: IDWriteFactory5, loader: IDWriteInMemoryFontFileLoader, inter: IDWriteFontCollection1, rest: IDWriteFontFallback, /** figures of one width */ tabular: IDWriteTypography }
 impl Fonts {
     fn get() -> Result<std::rc::Rc<Self>> {
-        thread_local! { static ONE: std::cell::OnceCell<std::rc::Rc<Fonts>> = const { std::cell::OnceCell::new() }; }
-        ONE.with(|o| if let Some(f) = o.get() { Ok(f.clone()) } else { let f = std::rc::Rc::new(Self::load()?); let _ = o.set(f.clone()); Ok(f) })
+        thread_local! { static ONE: RefCell<std::rc::Weak<Fonts>> = const { RefCell::new(std::rc::Weak::new()) }; }
+        ONE.with_borrow_mut(|o| if let Some(f) = o.upgrade() { Ok(f) } else { let f = Rc::new(Self::load()?); *o = Rc::downgrade(&f); Ok(f) })
     }
     fn load() -> Result<Self> { unsafe {
         let write: IDWriteFactory5 = DWriteCreateFactory(DWRITE_FACTORY_TYPE_ISOLATED)?;
@@ -88,9 +89,11 @@ impl Fonts {
         maps.AddMappings(&write.GetSystemFontFallback()?)?;
         let tabular = write.CreateTypography()?;
         tabular.AddFontFeature(DWRITE_FONT_FEATURE { nameTag: DWRITE_FONT_FEATURE_TAG_TABULAR_FIGURES, parameter: 1 })?;
-        Ok(Self { inter, rest: maps.CreateFontFallback()?, tabular, write })
+        Ok(Self { inter, rest: maps.CreateFontFallback()?, tabular, loader, write })
     } }
 }
+// the factory and the loader hold each other: without this neither is ever given back
+impl Drop for Fonts { fn drop(&mut self) { unsafe { let _ = self.write.UnregisterFontFileLoader(&self.loader); } } }
 /// A clock, a time left, a percentage: its figures must not move as they change.
 fn figures(s: &str) -> bool { s.chars().any(|c| c.is_ascii_digit()) && s.chars().all(|c| c.is_ascii_digit() || " :.,-+%/\u{2212}".contains(c)) }
 
@@ -102,18 +105,18 @@ struct Beat(std::sync::mpsc::SyncSender<()>, std::sync::mpsc::Receiver<()>);
 impl Beat {
     fn new() -> Option<Self> {
         let (ask, asked) = std::sync::mpsc::sync_channel::<()>(1); let (done, over) = std::sync::mpsc::sync_channel(1);
-        std::thread::Builder::new().name("tuck-beat".into()).spawn(move || while asked.recv().is_ok() {
+        std::thread::Builder::new().name("tuck-beat".into()).spawn(move || { super::window::draws(); while asked.recv().is_ok() {
             // refused: no composition right now. Without a pause we would draw as fast as we can
             if unsafe { windows::Win32::Graphics::Dwm::DwmFlush() }.is_err() { std::thread::sleep(std::time::Duration::from_millis(16)); }
             let _ = done.try_send(());
-        }).ok()?;
+        } }).ok()?;
         Some(Self(ask, over))
     }
     fn wait(&self) { let _ = self.1.try_recv(); let _ = self.0.try_send(()); let _ = self.1.recv_timeout(std::time::Duration::from_millis(50)); }
 }
 
 /// The memory Windows takes the island from.
-struct Paper { hwnd: Option<HWND>, beat: Option<Beat>, dc: HDC, map: HBITMAP, was: HGDIOBJ, bits: *mut u8, w: i32, h: i32 }
+struct Paper { waited: Cell<f64>, hwnd: Option<HWND>, beat: Option<Beat>, dc: HDC, map: HBITMAP, was: HGDIOBJ, bits: *mut u8, w: i32, h: i32 }
 impl Paper {
     fn new(hwnd: Option<HWND>, w: i32, h: i32) -> Result<Self> { unsafe {
         let dc = CreateCompatibleDC(None);
@@ -122,7 +125,7 @@ impl Paper {
         let mut bits = std::ptr::null_mut();
         let map = CreateDIBSection(Some(dc), &look, DIB_RGB_COLORS, &mut bits, None, 0).inspect_err(|_| { let _ = DeleteDC(dc); })?;
         let was = SelectObject(dc, map.into());
-        Ok(Self { hwnd, beat: hwnd.and_then(|_| Beat::new()), dc, map, was, bits: bits as _, w, h })
+        Ok(Self { hwnd, beat: hwnd.and_then(|_| Beat::new()), waited: Cell::new(0.0), dc, map, was, bits: bits as _, w, h })
     } }
     /// The picture goes to its place at `x`, `y`, which it must fit.
     fn put(&self, p: &Pixmap, x: i32, y: i32) {
@@ -142,7 +145,7 @@ impl Paper {
         UpdateLayeredWindowIndirect(h, &i).ok()?;
         super::window::step("hand over");
         // one frame for each picture of the screen
-        if let Some(b) = &self.beat { b.wait(); }
+        if let Some(b) = &self.beat { let t = std::time::Instant::now(); b.wait(); self.waited.set(t.elapsed().as_secs_f64() * 1e3); }
         super::window::step("screen");
         Ok(())
     } }
@@ -162,11 +165,11 @@ fn edges(r: tiny_skia::Rect, t: Transform) -> Edges { r.transform(t).map_or([0.0
 struct Clip { rect: Edges, /** of its own shape, whatever is around it */ own: Edges, inner: Edges, path: Path, rule: FillRule, turn: Transform, mask: Option<Rc<Mask>>, under: Option<(Pixmap, f32)> }
 
 /// The part of the window being drawn. `at`: its corner there, in pixels. `turn`: from what the callers say to its pixels.
-struct Canvas { sheet: Pixmap, at: (i32, i32), turn: Transform, clips: Vec<Clip> }
+struct Canvas { sheet: Pixmap, at: (i32, i32), turn: Transform, clips: Vec<Clip>, /** clean, for the next fade */ spare: Vec<Pixmap> }
 impl Canvas {
     fn new(r: RECT, scale: f32) -> Option<Self> {
         let sheet = Pixmap::new((r.right - r.left).max(1) as u32, (r.bottom - r.top).max(1) as u32)?;
-        Some(Self { sheet, at: (r.left, r.top), turn: Transform::from_row(scale, 0.0, 0.0, scale, -r.left as f32, -r.top as f32), clips: vec![] })
+        Some(Self { sheet, at: (r.left, r.top), turn: Transform::from_row(scale, 0.0, 0.0, scale, -r.left as f32, -r.top as f32), clips: vec![], spare: vec![] })
     }
     fn whole(&self) -> Edges { [0.0, 0.0, self.sheet.width() as f32, self.sheet.height() as f32] }
     fn rect(&self) -> Edges { self.clips.last().map_or_else(|| self.whole(), |c| c.rect) }
@@ -216,19 +219,32 @@ impl Canvas {
         let d = rounds * self.turn.sx.abs() * 0.3;
         let mut inner = [own[0] + d, own[1] + d, own[2] - d, own[3] - d];
         if let Some(c) = self.clips.last() { inner = meet(&inner, &c.inner); }
-        let under = (opacity < 0.995).then(|| Pixmap::new(self.sheet.width(), self.sheet.height())).flatten().map(|new| (std::mem::replace(&mut self.sheet, new), opacity));
+        let under = (opacity < 0.995).then(|| self.spare.pop().or_else(|| Pixmap::new(self.sheet.width(), self.sheet.height()))).flatten().map(|new| (std::mem::replace(&mut self.sheet, new), opacity));
         self.clips.push(Clip { rect, own, inner, path, rule, turn: self.turn, mask: None, under });
     }
     fn pop(&mut self) {
-        if let Some(Clip { under: Some((under, opacity)), .. }) = self.clips.pop() {
-            let level = std::mem::replace(&mut self.sheet, under);
-            self.sheet.draw_pixmap(0, 0, level.as_ref(), &PixmapPaint { opacity, ..Default::default() }, Transform::identity(), None);
+        if let Some(Clip { under: Some((under, opacity)), rect, .. }) = self.clips.pop() {
+            let mut level = std::mem::replace(&mut self.sheet, under);
+            // nothing was drawn outside the clip; what is taken over is wiped, so the paper is clean for the next one
+            let r = meet(&rect, &self.whole());
+            let (w, o) = (self.sheet.width() as usize * 4, (opacity.clamp(0.0, 1.0) * 256.0 + 0.5) as u32);
+            let (x0, y0, x1, y1) = (r[0].floor() as usize, r[1].floor() as usize, r[2].ceil() as usize, r[3].ceil() as usize);
+            if x1 > x0 { for y in y0..y1 {
+                let (from, to) = (&mut level.data_mut()[y * w + x0 * 4..y * w + x1 * 4], &mut self.sheet.data_mut()[y * w + x0 * 4..y * w + x1 * 4]);
+                for (f, t) in from.chunks_exact_mut(4).zip(to.chunks_exact_mut(4)) {
+                    if f[3] == 0 { continue; }
+                    let keep = 255 - (f[3] as u32 * o >> 8);
+                    for n in 0..4 { t[n] = ((f[n] as u32 * o >> 8) + (t[n] as u32 * keep + 127) / 255).min(255) as u8; }
+                    f.fill(0);
+                }
+            } }
+            self.spare.push(level);
         }
     }
     /// Lays colour down through a stencil, whose corner goes to the pixel `x`, `y`; nothing outside `within`.
     fn stamp(&mut self, s: &Stencil, x: i32, y: i32, c: Color, within: Option<Edges>) {
-        let (x, y) = (x + s.x, y + s.y);
-        let b = [x as f32, y as f32, (x + s.w) as f32, (y + s.h) as f32];
+        let (x, y) = (x.saturating_add(s.x), y.saturating_add(s.y));
+        let b = [x as f32, y as f32, x.saturating_add(s.w) as f32, y.saturating_add(s.h) as f32];
         let Some(mask) = self.may(&b) else { return };
         let r = meet(&b, &meet(&self.rect(), &self.whole()));
         let r = within.map_or(r, |w| meet(&r, &w));
@@ -450,10 +466,10 @@ impl<K: std::hash::Hash + Eq, V> Kept<K, V> {
 }
 
 pub struct Gfx {
-    paper: Paper, canvas: RefCell<Canvas>, fonts: Rc<Fonts>, formats: RefCell<HashMap<FormatKey, IDWriteTextFormat>>,
+    paper: Paper, canvas: RefCell<Canvas>, /** loaded for the first letter: the dock hardly writes */ fonts: std::cell::OnceCell<Option<Rc<Fonts>>>, formats: RefCell<HashMap<FormatKey, IDWriteTextFormat>>,
     laid: Kept<u64, IDWriteTextLayout>, letters: Kept<(u64, u32, u8, u8), Vec<Stencil>>, icons: Kept<(char, u32, u8, u8), Option<Stencil>>, images: Kept<(usize, u32, u32), (Pixmap, Arc<Vec<u8>>)>,
     /** the pixels of this picture */ region: Cell<RECT>, /** where the last one drew; `None`: anywhere */ drawn: Cell<Option<Rect>>,
-    frame: Cell<u32>, pub scale: f32, pub rtl: bool,
+    frame: Cell<u32>, pub scale: f32, pub rtl: bool, /** the kit draws see-through white instead of its dark greys: what is under it has a colour */ pub tinted: Cell<bool>,
 }
 
 impl Gfx {
@@ -464,7 +480,7 @@ impl Gfx {
     fn make(hwnd: Option<HWND>, w: f32, h: f32, scale: f32) -> Result<Self> {
         let paper = Paper::new(hwnd, (w * scale).ceil() as i32, (h * scale).ceil() as i32)?;
         let small = Canvas::new(RECT::default(), scale).ok_or_else(|| Error::from_hresult(E_OUTOFMEMORY))?;
-        Ok(Self { paper, canvas: RefCell::new(small), fonts: Fonts::get()?, formats: Default::default(), laid: Kept::new(), letters: Kept::new(), icons: Kept::new(), images: Kept::new(), region: Default::default(), drawn: Default::default(), frame: Default::default(), scale, rtl: false })
+        Ok(Self { paper, canvas: RefCell::new(small), fonts: Default::default(), formats: Default::default(), laid: Kept::new(), letters: Kept::new(), icons: Kept::new(), images: Kept::new(), region: Default::default(), drawn: Default::default(), frame: Default::default(), scale, rtl: false, tinted: Cell::new(false) })
     }
     /// The picture as it is now: width, height, premultiplied BGRA.
     pub fn pixels(&self) -> Result<(u32, u32, Vec<u8>)> { let p = &self.paper; Ok((p.w as u32, p.h as u32, unsafe { std::slice::from_raw_parts(p.bits, (p.w * p.h * 4) as usize) }.to_vec())) }
@@ -487,6 +503,8 @@ impl Gfx {
         if same { c.sheet.data_mut().fill(0); c.at = (r.left, r.top); c.clips.clear(); drop(c); self.transform(1.0, 0.0, 0.0, 0.0, 0.0); }
         else if let Some(new) = Canvas::new(r, self.scale) { *c = new; }
     }
+    /// How long the last picture waited for the screen, in ms.
+    pub fn waited(&self) -> f64 { self.paper.waited.get() }
     pub fn present(&self) -> Result<()> {
         let r = self.region.get();
         self.paper.put(&self.canvas.borrow().sheet, r.left, r.top);
@@ -538,9 +556,131 @@ impl Gfx {
 
     fn put(&self, p: Option<Path>, c: Color) { if let Some(p) = p { self.fill(&p, FillRule::Winding, c, Transform::identity()); } }
     pub fn rect(&self, r: Rect, radius: f32, c: Color) { self.put(rounded(r, radius), c); }
+    /// From one colour at the top to another at `to` (0..1) of the height.
+    pub fn rect_fade(&self, r: Rect, radius: f32, top: Color, low: Color, to: f32) {
+        let Some(p) = rounded(r, radius) else { return };
+        let stops = vec![tiny_skia::GradientStop::new(0.0, top.swapped()), tiny_skia::GradientStop::new(to, low.swapped())];
+        let Some(shader) = tiny_skia::LinearGradient::new(tiny_skia::Point::from_xy(r.x, r.y), tiny_skia::Point::from_xy(r.x, r.bottom()), stops, SpreadMode::Pad, Transform::identity()) else { return };
+        let mut c = self.canvas.borrow_mut();
+        let turn = c.turn;
+        let Some(mask) = c.may(&edges(p.bounds(), turn)) else { return };
+        c.sheet.fill_path(&p, &Paint { shader, ..Default::default() }, FillRule::Winding, turn, mask.as_deref());
+    }
+    /// A shape in one colour.
+    pub(super) fn shape(&self, p: &Path, c: Color) { self.fill(p, FillRule::Winding, c, Transform::identity()); }
+    /// A shape that is `top` down to `from` (0..1 of the height of `r`) and turns to `low` at its foot.
+    pub(super) fn shade(&self, p: &Path, r: Rect, top: Color, low: Color, from: f32) {
+        // eased: a straight ramp shows where it begins
+        let stops = [0.0, 0.25, 0.5, 0.75, 1.0].map(|t: f32| tiny_skia::GradientStop::new(from + (1.0 - from) * t, top.mix(low, t * t * (3.0 - 2.0 * t)).swapped())).to_vec();
+        let Some(shader) = tiny_skia::LinearGradient::new(tiny_skia::Point::from_xy(r.x, r.y), tiny_skia::Point::from_xy(r.x, r.bottom()), stops, SpreadMode::Pad, Transform::identity()) else { return };
+        let mut c = self.canvas.borrow_mut();
+        let turn = c.turn;
+        let Some(mask) = c.may(&edges(p.bounds(), turn)) else { return };
+        c.sheet.fill_path(p, &Paint { shader, ..Default::default() }, FillRule::Winding, turn, mask.as_deref());
+    }
+    /// `shade` for a shape that is wide and straight between the two `sides`: there a row has one colour, and is laid down at once.
+    pub(super) fn shade_wide(&self, p: &Path, r: Rect, top: Color, low: Color, from: f32, sides: (f32, f32)) {
+        let ease = |t: f32| t * t * (3.0 - 2.0 * t);
+        let (a, b, x0, x1);
+        {
+            let mut c = self.canvas.borrow_mut();
+            let turn = c.turn;
+            let (w, h) = (c.sheet.width() as i32, c.sheet.height() as i32);
+            let e = edges(p.bounds(), turn);
+            if turn.kx != 0.0 || turn.ky != 0.0 || !c.clips.is_empty() || !e.iter().all(|v| v.abs() < 1e6) || top.3 < 1.0 || low.3 < 1.0 { drop(c); return self.shade(p, r, top, low, from); }
+            (a, b) = (((sides.0 * turn.sx + turn.tx).ceil() as i32).clamp(0, w), ((sides.1 * turn.sx + turn.tx).floor() as i32).clamp(0, w));
+            if b - a < 16 { drop(c); return self.shade(p, r, top, low, from); }
+            (x0, x1) = ((e[0].floor() as i32).clamp(0, a), (e[2].ceil() as i32).clamp(b, w));
+            let (y0, y1) = (r.y * turn.sy + turn.ty, r.bottom() * turn.sy + turn.ty);
+            let wide = w as usize * 4;
+            for y in (y0.floor() as i32).clamp(0, h)..(y1.ceil() as i32).clamp(0, h) {
+                let covered = ((y as f32 + 1.0).min(y1) - (y as f32).max(y0)).clamp(0.0, 1.0);
+                let t = ((y as f32 + 0.5 - y0) / (y1 - y0).max(1e-3)).clamp(0.0, 1.0);
+                let t = if t <= from { 0.0 } else { ease((t - from) / (1.0 - from).max(1e-3)) };
+                let k = top.mix(low, t);
+                let ink = [k.2, k.1, k.0, 1.0].map(|v| (v.clamp(0.0, 1.0) * covered * 255.0 + 0.5) as u8);
+                let row = &mut c.sheet.data_mut()[y as usize * wide + a as usize * 4..y as usize * wide + b as usize * 4];
+                if ink[3] == 255 { for o in row.chunks_exact_mut(4) { o.copy_from_slice(&ink); } }
+                else { let keep = 255 - ink[3] as u32; for o in row.chunks_exact_mut(4) { for n in 0..4 { o[n] = (ink[n] as u32 + (o[n] as u32 * keep + 127) / 255).min(255) as u8; } } }
+            }
+        }
+        // both sides, with their curves, each on a small sheet of its own
+        for (l, e) in [(x0, a), (b, x1)] {
+            if e <= l { continue; }
+            let mut c = self.canvas.borrow_mut();
+            let h = c.sheet.height();
+            let Some(small) = Pixmap::new((e - l) as u32, h) else { continue };
+            let whole = std::mem::replace(&mut c.sheet, small);
+            let was = c.turn;
+            c.turn = was.post_translate(-l as f32, 0.0);
+            drop(c); self.shade(p, r, top, low, from); let mut c = self.canvas.borrow_mut();
+            c.turn = was;
+            let small = std::mem::replace(&mut c.sheet, whole);
+            let (n, wide) = ((e - l) as usize * 4, c.sheet.width() as usize * 4);
+            for y in 0..h as usize {
+                let to = &mut c.sheet.data_mut()[y * wide + l as usize * 4..][..n];
+                for (f, t) in small.data()[y * n..][..n].chunks_exact(4).zip(to.chunks_exact_mut(4)) {
+                    match f[3] { 0 => {} 255 => t.copy_from_slice(f), v => { let keep = 255 - v as u32; for i in 0..4 { t[i] = (f[i] as u32 + (t[i] as u32 * keep + 127) / 255).min(255) as u8; } } }
+                }
+            }
+        }
+    }
+    /// A black shadow around `r`, whose sides run up past the top of the picture: `dark` says how much at a distance from its edge, up to
+    /// `reach`. Only what lies outside `solid` is worked out, which the caller covers with something that is not see-through. It goes
+    /// under whatever comes later and knows no clip.
+    pub fn halo(&self, r: Rect, radius: f32, reach: f32, solid: Rect, dark: impl Fn(f32) -> f32) {
+        let mut c = self.canvas.borrow_mut();
+        let (s, tx, ty) = (c.turn.sx, c.turn.tx, c.turn.ty);
+        if !(s > 0.0 && r.w > 0.0 && r.h > 0.0) || ![r.x, r.y, r.w, r.h, tx, ty].iter().all(|v| v.is_finite()) { return; }
+        // a quarter of a pixel is fine enough
+        let table: Vec<u32> = (0..=(reach * s * 4.0) as usize + 4).map(|n| (dark(n as f32 / (s * 4.0)).clamp(0.0, 1.0) * 255.0 * 256.0) as u32).collect();
+        let (left, right, foot, round) = (r.x * s + tx, r.right() * s + tx, r.bottom() * s + ty, radius.min(r.w / 2.0) * s);
+        let (from, to) = (solid.x * s + tx + 1.0, solid.right() * s + tx - 1.0);
+        let low = solid.bottom() * s + ty - 1.0;
+        let far = reach * s;
+        let (w, h) = (c.sheet.width() as i32, c.sheet.height() as i32);
+        let (x0, x1, y1) = (((left - far).floor() as i32).clamp(0, w), ((right + far).ceil() as i32).clamp(0, w), ((foot + far).ceil() as i32).clamp(0, h));
+        let px = c.sheet.pixels_mut();
+        for y in 0..y1 {
+            let v = y as f32 + 0.5;
+            let row = (y * w) as usize;
+            let down = v - (foot - round);
+            let mut x = x0;
+            while x < x1 {
+                let u = x as f32 + 0.5;
+                if v < low && u > from && u < to { x = to as i32 + 1; continue; }
+                let side = (left + round - u).max(u - (right - round));
+                let d = if side > 0.0 && down > 0.0 { side.hypot(down) } else { side.max(down) } - round;
+                let i = (d.max(0.0) * 4.0) as usize;
+                if let Some(a) = table.get(i) && *a > 127 {
+                    let o = px[row + x as usize];
+                    let a = a.div_ceil(256).min(255);
+                    let keep = 255 - a;
+                    let k = |v: u8| ((v as u32 * keep + 127) / 255) as u8;
+                    let al = (a + (o.alpha() as u32 * keep + 127) / 255).min(255) as u8;
+                    if let Some(n) = tiny_skia::PremultipliedColorU8::from_rgba(k(o.red()).min(al), k(o.green()).min(al), k(o.blue()).min(al), al) { px[row + x as usize] = n; }
+                }
+                x += 1;
+            }
+        }
+    }
+    /// Takes out what was drawn there: the glass must not lie on a shadow.
+    pub fn punch(&self, r: Rect, radius: f32) {
+        let Some(p) = rounded(r, radius) else { return };
+        let mut c = self.canvas.borrow_mut();
+        let turn = c.turn;
+        let Some(mask) = c.may(&edges(p.bounds(), turn)) else { return };
+        c.sheet.fill_path(&p, &Paint { shader: Shader::SolidColor(tiny_skia::Color::BLACK), blend_mode: tiny_skia::BlendMode::DestinationOut, ..Default::default() }, FillRule::Winding, turn, mask.as_deref());
+    }
     pub fn outline(&self, r: Rect, radius: f32, width: f32, c: Color) { if let Some(p) = rounded(r, radius) { self.stroke(&p, c, width, false); } }
     pub fn circle(&self, x: f32, y: f32, r: f32, c: Color) { self.put(PathBuilder::from_circle(x, y, r), c); }
     pub fn line(&self, a: (f32, f32), b: (f32, f32), width: f32, c: Color) { if let Some(p) = path(|p| { p.move_to(a.0, a.1); p.line_to(b.0, b.1); }) { self.stroke(&p, c, width, false); } }
+    /// A drawing on a field of 24 by 24, written as the icons are; its middle at `x`, `y`.
+    pub fn svg(&self, d: &str, x: f32, y: f32, size: f32, c: Color) { if let Some(p) = super::icons::build(d) { let k = size / 24.0; self.fill(&p, FillRule::Winding, c, Transform::from_row(k, 0.0, 0.0, k, x - size / 2.0, y - size / 2.0)); } }
+    /// Straight from corner to corner.
+    pub fn corners(&self, all: &[(f32, f32)], c: Color) { self.put(path(|p| { for (n, a) in all.iter().enumerate() { if n == 0 { p.move_to(a.0, a.1); } else { p.line_to(a.0, a.1); } } p.close(); }), c); }
+    /// Turned clockwise around a point, on top of what is set. Give the result to `back`.
+    pub fn tilted(&self, degrees: f32, cx: f32, cy: f32) -> Turn { let was = self.turn(); self.set_turn(was.pre_concat(Transform::from_rotate_at(degrees, cx, cy))); was }
     /// A progress ring from twelve o'clock, `t` 0..1.
     pub fn ring(&self, x: f32, y: f32, r: f32, width: f32, t: f32, c: Color) {
         let t = t.clamp(0.0, 0.9999); if t <= 0.0 { return; }
@@ -558,18 +698,22 @@ impl Gfx {
     }
     pub fn unclip(&self) { self.canvas.borrow_mut().pop(); }
 
+    /// Gives back the letters, and with the last canvas of the thread the fonts: megabytes. For one that rarely writes.
+    pub fn forget_letters(&mut self) { if self.fonts.take().is_some() { self.formats.borrow_mut().clear(); self.laid.0.borrow_mut().clear(); self.letters.0.borrow_mut().clear(); } }
+    fn fonts(&self) -> Option<&Rc<Fonts>> { self.fonts.get_or_init(|| Fonts::get().ok()).as_ref() }
     fn format(&self, s: &str, t: &Text) -> Option<IDWriteTextFormat> {
         let left = !t.icons && runs_left(s, self.rtl);
         // "start" is the island's start side, whatever way the text itself runs
         let align = match t.align { Align::Center => Align::Center, a if left == self.rtl => a, Align::Start => Align::End, Align::End => Align::Start };
         let key = ((t.size * 10.0) as u32, t.weight, align, t.lines > 1, t.icons, left);
         if let Some(f) = self.formats.borrow().get(&key) { return Some(f.clone()); }
+        let fonts = self.fonts()?;
         let f = unsafe { (|| -> Result<IDWriteTextFormat> {
-            let write = &self.fonts.write;
-            let inter: IDWriteFontCollection = self.fonts.inter.cast()?;
+            let write = &fonts.write;
+            let inter: IDWriteFontCollection = fonts.inter.cast()?;
             let (name, from) = if t.icons { (w!("Segoe Fluent Icons"), None) } else { (w!("Inter"), Some(&inter)) };
             let f = write.CreateTextFormat(name, from, DWRITE_FONT_WEIGHT(t.weight), DWRITE_FONT_STYLE_NORMAL, DWRITE_FONT_STRETCH_NORMAL, t.size, w!("en-us"))?;
-            if !t.icons { f.cast::<IDWriteTextFormat1>()?.SetFontFallback(&self.fonts.rest)?; }
+            if !t.icons { f.cast::<IDWriteTextFormat1>()?.SetFontFallback(&fonts.rest)?; }
             f.SetTextAlignment(match align { Align::Start => DWRITE_TEXT_ALIGNMENT_LEADING, Align::Center => DWRITE_TEXT_ALIGNMENT_CENTER, Align::End => DWRITE_TEXT_ALIGNMENT_TRAILING })?;
             if left { f.SetReadingDirection(DWRITE_READING_DIRECTION_RIGHT_TO_LEFT)?; }
             f.SetWordWrapping(if t.lines > 1 { DWRITE_WORD_WRAPPING_WRAP } else { DWRITE_WORD_WRAPPING_NO_WRAP })?;
@@ -591,9 +735,9 @@ impl Gfx {
     fn lay_out(&self, s: &str, w: f32, h: f32, t: &Text) -> Option<IDWriteTextLayout> { unsafe {
         let f = self.format(s, t)?;
         let u: Vec<u16> = s.encode_utf16().collect();
-        let l = self.fonts.write.CreateTextLayout(&u, &f, w.max(0.0), h.max(0.0)).ok()?;
+        let l = self.fonts()?.write.CreateTextLayout(&u, &f, w.max(0.0), h.max(0.0)).ok()?;
         let all = DWRITE_TEXT_RANGE { startPosition: 0, length: u.len() as u32 };
-        if !t.icons && figures(s) { let _ = l.SetTypography(&self.fonts.tabular, all); }
+        if !t.icons && figures(s) { let _ = l.SetTypography(&self.fonts()?.tabular, all); }
         // the big clocks stand a little closer
         if t.size >= 36.0 { if let Ok(l) = l.cast::<IDWriteTextLayout1>() { let _ = l.SetCharacterSpacing(0.0, t.size * -0.02, 0.0, all); } }
         Some(l)
@@ -611,7 +755,7 @@ impl Gfx {
         let letters = self.letters.get((self.key(s, r.w, r.h, &t), k.to_bits(), (fx * 4.0) as u8, (fy * 4.0) as u8), self.frame.get(), || {
             let l = self.layout(s, r.w, r.h, &t)?;
             let out = Arc::new(Mutex::new(vec![]));
-            let scribe: IDWriteTextRenderer = Scribe { write: self.fonts.write.clone(), scale: k, out: out.clone() }.into();
+            let scribe: IDWriteTextRenderer = Scribe { write: self.fonts()?.write.clone(), scale: k, out: out.clone() }.into();
             unsafe { l.Draw(None, &scribe, fx / k, fy / k) }.ok()?;
             Some(std::mem::take(&mut *out.lock().unwrap_or_else(|e| e.into_inner())))
         });
@@ -642,12 +786,14 @@ impl Gfx {
         self.text(glyph.encode_utf8(&mut [0; 4]), r, Text { icons: true, ..Text::new(size, c).center() });
     }
     /// Fills the rectangle, cutting what sticks out.
-    pub fn image(&self, i: &Image, r: Rect, radius: f32, opacity: f32) {
+    pub fn image(&self, i: &Image, r: Rect, radius: f32, opacity: f32) { self.image_grown(i, r, radius, opacity, 1.0) }
+    /// The same while it grows and shrinks: made once at `most` times the size it has now, then only stretched.
+    pub fn image_grown(&self, i: &Image, r: Rect, radius: f32, opacity: f32, most: f32) {
         if i.w == 0 || i.h == 0 || i.bgra.len() < (i.w * i.h * 4) as usize { return; }
         { let c = self.canvas.borrow(); if tiny_skia::Rect::from_xywh(r.x, r.y, r.w, r.h).is_none_or(|b| c.hides(&edges(b, c.turn))) { return; } }
         let k = (r.w / i.w as f32).max(r.h / i.h as f32);
         // made once at the size it is shown in
-        let (w, h) = (((i.w as f32 * k * self.scale).round() as u32).clamp(1, i.w), ((i.h as f32 * k * self.scale).round() as u32).clamp(1, i.h));
+        let (w, h) = (((i.w as f32 * k * most * self.scale).round() as u32).clamp(1, i.w), ((i.h as f32 * k * most * self.scale).round() as u32).clamp(1, i.h));
         let Some(p) = self.images.get((i.bgra.as_ptr() as usize, w, h), self.frame.get(), || Some((smaller(i, w, h)?, i.bgra.clone()))) else { return };
         let (sx, sy) = (i.w as f32 * k / w as f32, i.h as f32 * k / h as f32);
         let at = Transform::from_row(sx, 0.0, 0.0, sy, r.cx() - i.w as f32 * k / 2.0, r.cy() - i.h as f32 * k / 2.0);

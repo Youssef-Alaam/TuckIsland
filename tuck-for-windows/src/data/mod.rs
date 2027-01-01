@@ -12,6 +12,7 @@ pub mod clip;
 pub mod command;
 pub mod downloads;
 pub mod notes;
+pub mod quick;
 pub mod remind;
 pub mod settings;
 pub mod shelf;
@@ -105,6 +106,8 @@ impl Data {
         self.clip.set_on(s.clipboard_history);
         self.claude.set_on(s.claude_code);
     }
+    /// The folder of his things.
+    pub fn dir(&self) -> PathBuf { self.store.dir().to_path_buf() }
     /// Waits until everything is on disk. Call before `std::process::exit` or when Windows is closing; dropping `Data`
     /// does it too.
     pub fn flush(&self) { self.store.flush() }
@@ -127,6 +130,25 @@ impl Data {
             Note(t) => { self.notes.add(t); }
             Web { url, .. } => self.apps.open_web(url),
         }
+    }
+}
+/// Where this run keeps his things: `TUCK_DATA`, for a copy to try, or the usual place.
+/// An empty or half path is none: it would mean whatever folder it was started in. A copy that is only tried out never falls back on his.
+pub fn dir() -> PathBuf { chosen(std::env::var_os("TUCK_DATA"), crate::ui::window::beside()) }
+fn chosen(said: Option<std::ffi::OsString>, beside: bool) -> PathBuf {
+    let whole = said.map(PathBuf::from).filter(|p| p.is_absolute());
+    whole.unwrap_or_else(|| if beside { std::env::temp_dir().join("tuck-beside-data") } else { default_dir() })
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn an_empty_folder_name_is_none_and_a_copy_never_takes_his() {
+        assert_eq!(chosen(None, false), default_dir());
+        for bad in ["", "data", "..\\x"] {
+            assert_eq!(chosen(Some(bad.into()), false), default_dir(), "{bad:?}");
+            let p = chosen(Some(bad.into()), true); assert!(p.is_absolute() && p != default_dir(), "{bad:?}");
+        }
+        assert_eq!(chosen(Some("C:\\x\\y".into()), true), PathBuf::from("C:\\x\\y"));
     }
 }
 /// %APPDATA%\Tuck

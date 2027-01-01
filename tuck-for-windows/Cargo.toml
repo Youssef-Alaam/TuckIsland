@@ -1,6 +1,6 @@
 [package]
 name = "tuck"
-version = "0.2.0"
+version = "0.5.0"
 edition = "2024"
 license = "GPL-3.0-or-later"
 description = "Tuck for Windows: a small island at the top of the screen"
@@ -20,8 +20,11 @@ tiny-skia = { version = "0.11", default-features = false, features = ["std", "si
 windows = { version = "0.101", features = [
   "ApplicationModel", "Data_Xml_Dom", "Devices_Enumeration", "Devices_Radios", "Foundation", "Foundation_Collections", "Graphics_Imaging",
   "Media", "Media_Control", "Networking_Connectivity", "Storage_Streams", "System_Power", "UI_Notifications", "UI_Notifications_Management",
+  "UI_ViewManagement",
   "Win32_Devices_FunctionDiscovery", "Win32_Foundation", "Win32_Globalization",
   "Win32_Graphics_DirectWrite",
+  # recording the screen
+  "Graphics", "Graphics_Capture", "Graphics_DirectX", "Graphics_DirectX_Direct3D11", "Win32_Graphics_Direct3D", "Win32_Graphics_Direct3D11", "Win32_Graphics_Dxgi", "Win32_Graphics_Dxgi_Common", "Win32_Media_MediaFoundation", "Win32_System_Performance", "Win32_System_WinRT_Direct3D11", "Win32_System_WinRT_Graphics_Capture",
   "Win32_Graphics_Dwm", "Win32_Graphics_Gdi", "Win32_Graphics_Imaging",
   "Win32_Media_Audio", "Win32_Media_Audio_Endpoints", "Win32_Media_KernelStreaming", "Win32_Media_Multimedia", "Win32_Security", "Win32_Security_Cryptography",
   "Win32_Storage_FileSystem", "Win32_System_Com", "Win32_System_Com_StructuredStorage", "Win32_System_DataExchange",
@@ -51,6 +54,7 @@ setup = []
 
 [dev-dependencies]
 png = "0.18"
+windows = { version = "0.101", features = ["Win32_Storage_Xps", "Win32_System_WindowsProgramming"] } # a picture of a window nobody sees
 
 [profile.dev]
 opt-level = 1

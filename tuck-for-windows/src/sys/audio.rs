@@ -226,6 +226,7 @@ fn id_of(d: &IMMDevice) -> Result<String> { unsafe { Ok(take(d.GetId()?)) } }
 struct Service {
     bus: Bus, post: Post, ear: Arc<Ear>, sent: Option<State>, now: State, names: HashMap<String, String>,
     // order matters: sessions and endpoints are let go before the list of devices
+    /** our button muted the microphone */ noted: bool,
     sessions: Option<Sessions>, speaker: Option<Endpoint>, mic: Option<Endpoint>, devices: Option<Devices>,
     privacy: Privacy, retry: bool,
     /// Who uses the microphone, as `Talker::marks` spells it; messaging apps being listened to; the next look at them.
@@ -234,7 +235,7 @@ struct Service {
 
 impl Service {
     fn new(bus: Bus, post: Post, ear: Arc<Ear>) -> Self {
-        Self { bus, post, ear, sent: None, now: State::default(), names: HashMap::new(), sessions: None, speaker: None, mic: None, devices: None, privacy: Privacy::open(), retry: false,
+        Self { noted: false, bus, post, ear, sent: None, now: State::default(), names: HashMap::new(), sessions: None, speaker: None, mic: None, devices: None, privacy: Privacy::open(), retry: false,
             talking: vec![], gates: vec![], look_at: None, epoch: Instant::now(), also: None }
     }
 
@@ -350,6 +351,8 @@ impl Service {
         if s.is_none() && self.speaker.is_some() { self.retry = true; }
         (self.now.volume, self.now.muted) = s.unwrap_or_default();
         self.now.mic_muted = self.mic.as_ref().and_then(|m| m.volume.GetMute().ok()).map(|m| m.as_bool());
+        // unmuted by a key or another program: what he mutes later is his own
+        if self.noted && self.now.mic_muted == Some(false) { self.noted = false; if let Some(m) = &self.mic { super::mics::forget(&m.id); } }
         self.now.apps = group(self.sessions.iter().flat_map(|s| &s.list).filter_map(|s| Some(Sound {
             exe: &s.exe, name: &s.name, volume: s.volume.GetMasterVolume().ok()?, muted: s.volume.GetMute().ok()?.as_bool(),
             active: s.control.GetState().ok()? == AudioSessionStateActive,
@@ -367,7 +370,9 @@ impl Service {
         let r = match m {
             Msg::SetVolume(v) => self.speaker.as_ref().map(|e| e.volume.SetMasterVolumeLevelScalar(level(v), none)),
             Msg::SetMuted(m) => self.speaker.as_ref().map(|e| e.volume.SetMute(m, none)),
-            Msg::SetMicMuted(m) => self.mic.as_ref().map(|e| e.volume.SetMute(m, none)),
+            // noted before it is muted: whatever happens to us, he is heard again
+            Msg::SetMicMuted(true) => self.mic.as_ref().map(|e| if e.volume.GetMute().is_ok_and(|m| m.as_bool()) || !super::mics::note(&e.id) { Ok(()) } else { self.noted = true; e.volume.SetMute(true, none) }),
+            Msg::SetMicMuted(false) => self.mic.as_ref().map(|e| { let r = e.volume.SetMute(false, none); super::mics::forget(&e.id); r }),
             // gone meanwhile: nothing to set
             Msg::SetAppVolume(id, v) => {
                 for s in self.sessions.iter().flat_map(|s| &s.list).filter(|s| s.exe == id) { let _ = s.volume.SetMasterVolume(level(v), none); }

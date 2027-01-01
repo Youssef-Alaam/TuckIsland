@@ -2,6 +2,8 @@
 //! (https://github.com/amir-azzam/TuckIsland, GPL-3.0-or-later): same numbers, colours and layers, Cairo to Direct2D.
 //! Everything is in stage units: the pill is 28 high and ends at 148.
 use crate::{core::tuck::{mix, smooth, Effect, Kind, Tuck, CHAIR, FLOOR, HOME, K, KNOB, LAMP, RIM, RUNNER, STAGE}, ui::{gfx::Color, paint::Pen}};
+pub mod desk;
+pub use desk::paint as paint_free;
 use std::f64::consts::{FRAC_PI_2 as QUARTER, PI};
 
 const UPPER_ARM: f64 = 3.6;
@@ -63,8 +65,10 @@ fn boots(p: &mut Pen, r: &Tuck, outline: bool) {
         let lift = if dangling { side * kick * 0.9 } else { -(side * kick).max(0.0) };
         let y = -0.7 + 4.2 * legs + lift;
         let x = side * (3.7 - 0.5 * legs) + if dangling { kick * 0.5 } else { 0.0 };
-        let cx = x + side * 0.5;
-        if legs > 0.06 { p.begin().go(side * 3.0, -2.0).line(x, y).stroke(if outline { INK } else { FACE }, if outline { 4.2 } else { 2.4 }); }
+        let (hx, hy, held) = r.feet[if side < 0.0 { 0 } else { 1 }];
+        let (x, y) = if held > 0.01 { mid((x, y), r.local(HOME + hx, FLOOR + hy), held) } else { (x, y) };
+        let cx = x + side * 0.5 * (1.0 - held);
+        if legs > 0.06 || held > 0.01 { p.begin().go(side * 3.0, -2.0).line(x, y).stroke(if outline { INK } else { FACE }, if outline { 4.2 } else { 2.4 }); }
         p.begin().round(cx - 3.0, y - 2.05, 6.0, 3.65, 1.9, 1.1);
         if outline { p.stroke(INK, 2.0); continue; }
         p.fill(BOOT);
@@ -85,6 +89,12 @@ fn eye(p: &mut Pen, r: &Tuck, side: f64, x: f64, y: f64, squeeze: f64) {
     let width = 1.55 * (0.55 + 0.45 * openness.min(1.35)) * squeeze;
     p.begin().ellipse(x, y, width, 2.1 * openness.min(1.28), 0.0).fill(INK);
     if openness > 0.75 { let up = r.v(K::rot).cos(); p.begin().circle(x + 0.5 * up * squeeze, y - 0.8 * up * openness, 0.58).fill(WHITE); }
+    let heavy = r.v(K::lid);
+    if heavy > 0.05 {
+        let low = y - 2.4 + 2.9 * heavy;
+        p.begin().rect(x - 2.4 * squeeze, y - 3.2, 4.8 * squeeze, low - y + 3.2).fill(FACE);
+        p.begin().go(x - 1.9 * squeeze, low).line(x + 1.9 * squeeze, low).stroke(INK, 1.0);
+    }
 }
 fn mouth(p: &mut Pen, r: &Tuck, x: f64, y: f64, squeeze: f64) {
     let (open, breadth, curl) = (r.v(K::mo), r.v(K::mw), r.v(K::mc));
@@ -99,11 +109,12 @@ fn mouth(p: &mut Pen, r: &Tuck, x: f64, y: f64, squeeze: f64) {
     } else { p.begin().go(x - width, y - curl * 0.55 + smirk * 0.4).quad((x + smirk * 0.5, y + curl * 1.75), (x + width, y - curl * 0.55 - smirk)).stroke(INK, 1.3); }
 }
 fn face(p: &mut Pen, r: &Tuck) {
-    let squeeze = r.yaw.cos();
+    let yaw = r.yaw + r.v(K::side_on);
+    let squeeze = yaw.cos();
     if squeeze < 0.12 { return; }
     let (sin, cos) = (-(r.v(K::rot) + r.v(K::tilt))).sin_cos();
     let (gx, gy) = (r.v(K::gx), r.v(K::gy));
-    let x = (gx * cos - gy * sin) * 2.2 + r.yaw.sin() * 7.6;
+    let x = (gx * cos - gy * sin) * 2.2 + yaw.sin() * 7.6;
     let y = (gx * sin + gy * cos) * 1.15;
     for side in SIDES { p.begin().ellipse(x * 0.75 + side * 5.7 * squeeze, -5.5 + y * 0.6, 1.75 * squeeze, 1.15, 0.0).fill(faint(CHEEK, r.v(K::blush).clamp(0.0, 1.0))); }
     for side in SIDES { eye(p, r, side, x + side * 3.45 * squeeze, -8.5 + y, squeeze); }
@@ -177,7 +188,7 @@ fn headphones(p: &mut Pen, r: &Tuck) {
     if worn < 0.03 { return; }
     let lift = -30.0 * (1.0 - worn);
     let ear = |side: f64| { let e = r.at(side * 9.3, -8.7); (e.0, e.1 + lift) };
-    let top = |side: f64| { let e = r.at(side * 9.4, -18.7); (e.0, e.1.max(3.4) + lift) };
+    let top = |side: f64| { let e = r.at(side * 9.4, -18.7); (e.0, if r.free() { e.1 } else { e.1.max(3.4) } + lift) };
     let (left, right, a, b) = (ear(-1.0), ear(1.0), top(-1.0), top(1.0));
     p.begin().go(left.0, left.1).curve(a.0, a.1, b.0, b.1, right.0, right.1).stroke(INK, 3.9).stroke(BAND, 2.1).stroke(BAND_LIGHT, 0.7);
     for (side, e) in [(-1.0, left), (1.0, right)] {
@@ -344,7 +355,8 @@ fn arm(r: &Tuck, side: f64) -> Arm {
     let grip = share(K::grip);
     let angle = r.v(K::rot) + heading(r);
     let (s, c) = angle.sin_cos();
-    let shoulder = r.at(side * 7.9, -4.9 - if left { 0.0 } else { 1.2 * share(K::reach) });
+    let aside = side * 7.9 * (r.v(K::side_on) * 0.8).cos();
+    let shoulder = r.at(aside, -4.9 - if left { 0.0 } else { 1.2 * share(K::reach) });
     let up = r.v(if left { K::ly } else { K::ry });
     let mut hand = r.at(r.v(if left { K::lx } else { K::rx }), up);
     if !left {
@@ -354,13 +366,17 @@ fn arm(r: &Tuck, side: f64) -> Arm {
         hand = mid(hand, (KNOB.0 + 0.2, KNOB.1 + r.v(K::pull) * 2.6), share(K::reach));
     }
     hand = mid(hand, (HOME - side * 10.8, RIM + 0.6), grip);
+    let (px, py, held) = r.hands[if left { 0 } else { 1 }];
+    hand = mid(hand, (HOME + px, FLOOR + py), held);
+    let long = r.v(K::stretch).max(0.5);
+    let (upper, fore, most) = (UPPER_ARM * long, FOREARM * long, REACH * long);
     let (mut dx, mut dy) = (hand.0 - shoulder.0, hand.1 - shoulder.1);
     let mut distance = match dx.hypot(dy) { 0.0 => 0.01, d => d };
-    if distance > REACH { dx *= REACH / distance; dy *= REACH / distance; distance = REACH; }
+    if distance > most { dx *= most / distance; dy *= most / distance; distance = most; }
     let (ux, uy) = (dx / distance, dy / distance);
     let span = distance.max(1.6);
-    let along = ((UPPER_ARM * UPPER_ARM - FOREARM * FOREARM + span * span) / (2.0 * span)).clamp(0.0, UPPER_ARM);
-    let height = (UPPER_ARM * UPPER_ARM - along * along).sqrt();
+    let along = ((upper * upper - fore * fore + span * span) / (2.0 * span)).clamp(0.0, upper);
+    let height = (upper * upper - along * along).sqrt();
     let (out_x, out_y) = (side * mix(0.6, 1.0, grip), mix(0.8, -0.25, grip));
     let facing = ((ux * (out_x * s + out_y * c) - uy * (out_x * c - out_y * s)) * 1.7).clamp(-1.0, 1.0);
     let bend = facing * height * smooth(distance, 0.6, 2.6);

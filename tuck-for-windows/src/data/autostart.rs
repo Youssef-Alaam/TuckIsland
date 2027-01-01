@@ -1,13 +1,14 @@
 //! Start with Windows: HKCU's Run key (for this user, no admin rights).
 use std::path::Path;
 use windows::{Win32::{Foundation::ERROR_FILE_NOT_FOUND, System::Registry::*}, core::{HSTRING, PCWSTR, w}};
-pub const NAME: &str = "Tuck";
+/// A copy to try has a name of its own.
+pub fn name() -> &'static str { if crate::ui::window::beside() { "TuckTry" } else { "Tuck" } }
 const RUN: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Run");
 /// Where Task Manager and Windows' settings note what the user switched off.
 const APPROVED: PCWSTR = w!(r"Software\Microsoft\Windows\CurrentVersion\Explorer\StartupApproved\Run");
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Autostart { Off, On, /** on, but the user switched it off in Task Manager or Windows' settings: only they can turn it back on there */ Blocked }
-/// `name`: `NAME`.
+/// `name`: `name()`.
 pub fn read(name: &str) -> Autostart { unsafe {
     let name = HSTRING::from(name);
     if RegGetValueW(HKEY_CURRENT_USER, RUN, &name, RRF_RT_REG_SZ, None, None, None).is_err() { return Autostart::Off; }

@@ -13,6 +13,7 @@ use windows::{core::*, Win32::{Foundation::*, Graphics::Gdi::*, System::{Library
 pub const WATCHDOG_ARG: &str = "--tuck-popup-watchdog";
 /// Starts the watchdog and ends, with the watchdog's process id as exit code. So the watchdog has no living parent.
 const START_ARG: &str = "--tuck-popup-watchdog-start";
+const PUT_BACK_ARG: &str = "--tuck-put-back";
 const WATCHDOG_ENV: &str = "TUCK_POPUP_WATCHDOG";
 const CLASS: PCWSTR = w!("Windows.UI.Core.CoreWindow");
 /// Longer than this without one good read of the notification list: the island is not showing them, so Windows must.
@@ -22,6 +23,12 @@ const READ_LIMIT_MS: u64 = 45_000;
 static WANT: AtomicBool = AtomicBool::new(false);
 /// Tick count of the last good read of the notification list; 0: not reading.
 static LAST_READ: AtomicU64 = AtomicU64::new(0);
+/// A watchdog is watching over us now.
+static GUARDED: AtomicBool = AtomicBool::new(false);
+pub fn guarded() -> bool { GUARDED.load(SeqCst) }
+static ON_GUARD: OnceLock<fn()> = OnceLock::new();
+/// Runs whenever the watchdog is lost or is there again. One for the program.
+pub fn on_guard(f: fn()) { let _ = ON_GUARD.set(f); }
 pub fn overdue() -> bool { let l = LAST_READ.load(SeqCst); l != 0 && unsafe { GetTickCount64() }.saturating_sub(l) >= READ_LIMIT_MS }
 pub fn reading(ok: bool) { LAST_READ.store(if ok { unsafe { GetTickCount64() }.max(1) } else { 0 }, SeqCst) }
 
@@ -154,6 +161,12 @@ pub fn run_watchdog_if_asked() -> bool {
 /// All that the small guard program does.
 pub fn guard_main() -> bool {
     let a: Vec<String> = std::env::args().collect();
+    // by hand, or by scripts/tuck_back.py, when Tuck and its guard were both lost: everything back, whoever left it
+    if a.iter().any(|x| x == PUT_BACK_ARG) {
+        show_all(); crate::sys::mics::give_back(); crate::sys::shell::visible(&crate::sys::shell::Config::default(), true);
+        for _ in 0..30 { if crate::sys::taskbar::give_back() { break; } std::thread::sleep(Duration::from_secs(1)); }
+        std::process::exit(0)
+    }
     if let Some(i) = a.iter().position(|x| x == START_ARG) {
         let pid = std::env::current_exe().ok().and_then(|e| spawn(&e, WATCHDOG_ARG, &a[i + 1..])).map_or(0, |c| c.id());
         std::process::exit(pid as i32)
@@ -169,7 +182,9 @@ pub fn guard_main() -> bool {
             if started(p) == Some(born) { // else the number was given to another process: the parent is gone
                 if let Some(name) = a.get(i + 3) && let Ok(e) = OpenEventW(EVENT_MODIFY_STATE, false, &HSTRING::from(name)) { let _ = SetEvent(e); let _ = CloseHandle(e); }
                 let since = std::time::Instant::now();
-                WaitForSingleObject(p, INFINITE);
+                // meanwhile it holds the key that brings the taskbar back, and shows it when the parent is gone
+                crate::sys::shell::guard(&crate::sys::shell::Config::default(), p, || crate::sys::taskbar::after(pid));
+                crate::sys::mics::give_back();
                 let mut code = 0;
                 // not in circles: one that breaks within a minute of starting stays down
                 if since.elapsed() > Duration::from_secs(60) && GetExitCodeProcess(p, &mut code).is_ok() && broke(code) { again = a.get(i + 4).cloned(); }
@@ -180,6 +195,8 @@ pub fn guard_main() -> bool {
     show_all();
     std::thread::sleep(Duration::from_millis(300)); // a last call of the parent may still have been on its way
     show_all();
+    crate::sys::mics::give_back();
+    crate::sys::taskbar::after(pid);
     if let Some(exe) = again && let Some(times) = once_more(&std::env::var(TIMES_ENV).unwrap_or_default(), unsafe { GetTickCount64() } / 1000) { let _ = Command::new(exe).env_remove(WATCHDOG_ENV).env(TIMES_ENV, times).spawn(); }
     true
 }
@@ -198,7 +215,7 @@ fn same_path(a: &Path, b: &Path) -> bool { a.as_os_str().to_string_lossy().to_lo
 /// Where the watchdog's copy of our exe lives (it may not be there yet). The uninstaller removes it; it ends by itself
 /// within half a second of the island. `TUCK_GUARD_DIR` moves it, for tests.
 pub fn guard_path() -> Option<PathBuf> {
-    let dir = std::env::var_os("TUCK_GUARD_DIR").map(PathBuf::from).or_else(|| Some(Path::new(&std::env::var_os("LOCALAPPDATA")?).join("Tuck")))?;
+    let dir = std::env::var_os("TUCK_GUARD_DIR").map(PathBuf::from).filter(|p| p.is_absolute()).or_else(|| Some(Path::new(&std::env::var_os("LOCALAPPDATA")?).join("Tuck")))?;
     Some(dir.join("tuck-guard.exe"))
 }
 /// The guard program, put there by scripts/release.ps1. Without it (a quick build) a copy of ourselves does the work.
@@ -349,6 +366,7 @@ fn run(wake: &Event, quit: &AtomicBool) { unsafe {
         // it watches in any case: it also starts Tuck again after a crash
         if dog.as_ref().is_some_and(|d| !d.alive()) { dog = None; patience.lost(std::time::Instant::now()); }
         if dog.is_none() && patience.may(std::time::Instant::now()) && !quit.load(SeqCst) { dog = Dog::start(); if dog.is_some() { patience.got(std::time::Instant::now()); } else if patience.lost(std::time::Instant::now()) { crate::note!("popups: no watchdog for now, so Windows' popups stay on"); } }
+        if GUARDED.swap(dog.is_some(), SeqCst) != dog.is_some() && let Some(f) = ON_GUARD.get() { f(); }
         if want {
             // Asked again: `restore` may have run while the watchdog was starting.
             if dog.is_some() && WANT.load(SeqCst) {
@@ -364,7 +382,7 @@ fn run(wake: &Event, quit: &AtomicBool) { unsafe {
         if let Some((_, p)) = watch.host { hs.push(p); }
         if let Some(d) = &dog { hs.push(d.handle()); }
         loop {
-            let r = MsgWaitForMultipleObjects(Some(&hs), false, if want { 5000 } else if watch.host.is_none() { 30_000 } else { INFINITE }, QS_ALLINPUT);
+            let r = MsgWaitForMultipleObjects(Some(&hs), false, if want { 5000 } else if watch.host.is_none() || dog.is_none() { 30_000 } else { INFINITE }, QS_ALLINPUT);
             if r == WAIT_FAILED { std::thread::sleep(Duration::from_secs(1)); }
             let mut m = MSG::default();
             while PeekMessageW(&mut m, None, 0, 0, PM_REMOVE).as_bool() { DispatchMessageW(&m); }

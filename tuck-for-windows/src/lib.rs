@@ -8,3 +8,4 @@ pub mod install;
 pub mod keep;
 pub mod sys;
 pub mod ui;
+pub mod widgets;

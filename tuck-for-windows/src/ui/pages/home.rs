@@ -18,8 +18,15 @@ fn time(t: NaiveDateTime, all_day: bool) -> (String, Option<&'static str>) {
 pub struct Home;
 impl Page for Home {
     fn height(&self, _: &App) -> f32 { CARD }
+    fn notch_height(&self, _: &App) -> f32 { 104.0 }
     // the island draws it again when the minute changes
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
+        if app.notch() {
+            let now = app.now();
+            ui.dots(&time(now, clock_24h()).0, Rect::new(r.x, r.y + 2.0, r.w, 63.0), TEXT);
+            date(ui, Rect::new(r.x, r.y + 78.0, r.w, 22.0), now);
+            return;
+        }
         // the middle of the whole island, not of the part beside the rail
         let r = if app.settings.dots == Dots::Right { Rect { w: r.w + super::RAIL - 16.0, ..r } } else { r };
         let now = app.now();
@@ -31,10 +38,13 @@ impl Page for Home {
         let (x, y) = (r.cx() - all / 2.0, r.cy() - 45.0);
         ui.text(&clock, Rect::new(x, y, w, 68.0), CLOCK);
         if let Some(h) = half { ui.text(&h, Rect::new(x + w + 4.0, y + 68.0 - 12.0 - 22.0, p, 26.0), PERIOD); }
+        date(ui, Rect::new(r.x, y + 68.0, r.w, 26.0), now);
+    }
+}
+fn date(ui: &Ui, r: Rect, now: NaiveDateTime) {
         let (day, month) = (ui.t(DAYS[now.weekday().num_days_from_monday() as usize]), ui.t(MONTHS[now.month0() as usize]));
         let date = if ui.arabic { format!("{day}، {} {month}", now.day()) } else { format!("{day}, {month} {}", now.day()) };
-        ui.text(&date, Rect::new(r.x, y + 68.0, r.w, 26.0), DATE.center());
-    }
+        ui.text(&date, r, DATE.center());
 }
 
 #[cfg(test)]

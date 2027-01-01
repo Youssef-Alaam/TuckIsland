@@ -16,6 +16,8 @@ mod apps;
 mod claude;
 mod settings;
 mod command;
+pub mod quick;
+pub mod call;
 
 pub const WIDTH: f32 = 360.0;
 /// Every page gets at least this, so the island keeps one size from page to page: with its padding Tuck Island's 232.
@@ -30,6 +32,8 @@ pub const MAX_HEIGHT: f32 = 420.0;
 pub trait Page {
     /// At most `MAX_HEIGHT`. May change with the state; the island grows on its spring.
     fn height(&self, app: &App) -> f32;
+    /// How tall it is in the notch, which has no smallest size and is a little wider.
+    fn notch_height(&self, app: &App) -> f32 { self.height(app) }
     /// `r` is `WIDTH` minus the island's padding, `height()` tall.
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App);
     /// Does it move without input (a playing song, a running timer)? Seconds until the next picture; None: no.
@@ -57,7 +61,13 @@ pub fn title(n: Name) -> &'static str {
     }
 }
 pub fn settings() -> Box<dyn Page> { Box::<settings::Settings>::default() }
+/// The part of the settings with the widgets alone.
+pub fn widgets() -> Box<dyn Page> { Box::new(settings::Settings::widgets_only()) }
 pub fn command() -> Box<dyn Page> { Box::<command::Command>::default() }
+/// What lies behind the notch's four dots.
+pub fn quick() -> Box<dyn Page> { Box::<quick::Quick>::default() }
+
+pub fn call() -> Box<dyn Page> { Box::<call::Call>::default() }
 
 /// What every page file starts from.
 pub mod prelude {

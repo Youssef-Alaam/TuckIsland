@@ -9,7 +9,9 @@ fn main() {
     // The small guard program goes inside Tuck. scripts/release.ps1 builds it first.
     println!("cargo:rustc-check-cfg=cfg(has_guard)");
     println!("cargo:rerun-if-changed=dist/tuck-guard.exe");
-    if let Ok(guard) = std::fs::canonicalize("dist/tuck-guard.exe") { println!("cargo:rustc-cfg=has_guard"); println!("cargo:rustc-env=TUCK_GUARD_EXE={}", guard.display()); }
+    println!("cargo:rerun-if-env-changed=TUCK_GUARD");
+    // TUCK_GUARD: another one, for a copy to try without touching dist
+    if let Ok(guard) = std::fs::canonicalize(std::env::var("TUCK_GUARD").unwrap_or("dist/tuck-guard.exe".into())) { println!("cargo:rustc-cfg=has_guard"); println!("cargo:rustc-env=TUCK_GUARD_EXE={}", guard.display()); }
     println!("cargo:rerun-if-changed=assets");
     println!("cargo:rerun-if-env-changed=TUCK_EXE");
     let mut r = winresource::WindowsResource::new();

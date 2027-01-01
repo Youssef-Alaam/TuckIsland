@@ -3,6 +3,8 @@ use super::prelude::*;
 use crate::data::todo::Task;
 
 const ROW: f32 = 24.0;
+/// In the notch.
+const NOTCH_ROW: f32 = 28.0;
 const EDIT: &str = "edit";
 
 #[derive(Default)]
@@ -14,6 +16,8 @@ fn flat(s: &str) -> String { s.replace(['\r', '\n', '\t'], " ") }
 
 impl Page for Todo {
     fn height(&self, _app: &App) -> f32 { CARD }
+    /// As many rows as there are tasks, up to six.
+    fn notch_height(&self, app: &App) -> f32 { 40.0 + (app.todo.len() as f32).clamp(2.0, 6.0) * NOTCH_ROW }
     fn shown(&mut self, app: &mut App) { self.edit = None; self.new = app.drafts.remove("todo").unwrap_or_default(); }
     fn leaving(&mut self, app: &mut App) {
         if let Some((n, buf, was)) = self.edit.take() { if buf != was && !buf.trim().is_empty() { app.ask(|s| s.data.todo.edit(n, buf.trim())); } }
@@ -32,28 +36,35 @@ impl Page for Todo {
         let list = Rect::new(r.x, r.y, r.w, r.h - 36.0);
         if app.todo.is_empty() { ui.empty(list, "Nothing to do. Type a task below."); return; }
 
+        let notched = app.notch();
+        let high = if notched { NOTCH_ROW } else { ROW };
+        let list = if notched { Rect { h: r.h - 40.0, ..list } } else { list };
         let rows = ordered(&app.todo);
-        let total = rows.len() as f32 * ROW;
+        let total = rows.len() as f32 * high;
         let w = if total > list.h { list.w - 8.0 } else { list.w };
         ui.scroll(id("list", 0), list, total, |ui, top| {
             for (n, t) in rows.iter().enumerate() {
-                let row = Rect::new(list.x, top + n as f32 * ROW, w, ROW);
+                let row = Rect::new(list.x, top + n as f32 * high, w, high);
                 let editing = self.edit.as_ref().is_some_and(|e| e.0 == t.id);
                 if !editing && (row.bottom() < list.y || row.y > list.bottom()) { continue; }
                 let key = t.id as usize;
                 let hot = ui.hot(row);
                 if hot && !editing { ui.rect(row, 6.0, TILE_HOT); }
-                let check = Rect::new(row.x, row.y, 30.0, ROW);
+                let check = Rect::new(row.x, row.y, 30.0, high);
                 if ui.click(id("check", key), check) { app.ask(|s| s.data.todo.set_done(t.id, !t.done)); }
                 let dot = Rect::new(row.x + 8.0, row.cy() - 8.0, 16.0, 16.0);
-                ui.circle(dot, if ui.hot(check) { FAINT } else { LINE });
-                if t.done { ui.icon('\u{E73E}', dot, 10.0, GOOD); }
+                if notched {
+                    if t.done { ui.circle(dot, TEXT); ui.icon('\u{E73E}', dot, 10.0, ON_ACCENT); } else { ui.hoop(dot.inset(0.75), 1.5, if ui.hot(check) { TEXT } else { SOFT }); }
+                } else {
+                    ui.circle(dot, if ui.hot(check) { FAINT } else { LINE });
+                    if t.done { ui.icon('\u{E73E}', dot, 10.0, GOOD); }
+                }
 
-                let body = Rect::new(row.x + 32.0, row.y, row.w - 40.0 - if hot { 20.0 } else { 0.0 }, ROW);
+                let body = Rect::new(row.x + 32.0, row.y, row.w - 40.0 - if hot { 20.0 } else { 0.0 }, high);
                 if editing {
                     let eid = id(EDIT, 0);
                     let (_, buf, was) = self.edit.as_mut().unwrap();
-                    let enter = ui.field(eid, Rect::new(body.x - 4.0, row.y, row.right() - body.x + 4.0 - if hot { 28.0 } else { 0.0 }, ROW), buf, "Task");
+                    let enter = ui.field(eid, Rect::new(body.x - 4.0, row.y, row.right() - body.x + 4.0 - if hot { 28.0 } else { 0.0 }, high), buf, "Task");
                     let left = ui.m.focus != Some(eid);
                     // only Escape drops what was typed
                     if enter || left {
@@ -74,7 +85,7 @@ impl Page for Todo {
                     ui.text(&text, body, style);
                     if t.done { let w = ui.g.measure(&text, style).min(body.w); ui.rect(Rect::new(body.x, row.cy() + 0.5, w, 1.0), 0.0, SOFT); }
                 }
-                if hot && ui.icon_button(id("del", key), Rect::new(row.right() - 24.0, row.y, 24.0, ROW), '\u{E711}', 9.0) { app.ask(|s| s.data.todo.remove(t.id)); }
+                if hot && ui.icon_button(id("del", key), Rect::new(row.right() - 24.0, row.y, 24.0, high), '\u{E711}', 9.0) { app.ask(|s| s.data.todo.remove(t.id)); }
             }
         });
     }

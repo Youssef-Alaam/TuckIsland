@@ -73,6 +73,11 @@ fn buttons(ui: &mut Ui, r: Rect, name: &str, all: &[(&str, bool)]) -> Option<usi
     hit
 }
 
+/// The time itself: in the notch it is made of dots, which stand a little lower than letters do.
+fn show(ui: &Ui, app: &App, s: &str, r: Rect, color: Color) {
+    if app.notch() { ui.dots(s, Rect::new(r.x, r.y + 3.0, r.w, 42.0), color); } else { ui.text(s, r, Text { color, ..FIGURE }); }
+}
+
 impl Timers {
     fn tab(&self, app: &App) -> usize {
         self.tab.unwrap_or_else(|| {
@@ -101,7 +106,7 @@ impl Timers {
             let ms = left(app, c.run);
             let paused = c.run.paused();
             ui.text(&c.label, Rect::new(r.x + 20.0, r.y + 36.0, r.w - 40.0, 16.0), SMALL.center());
-            ui.text(&count(ms), Rect::new(r.x, r.y + 58.0, r.w, 52.0), Text { color: if paused { SOFT } else { TEXT }, ..FIGURE });
+            show(ui, app, &count(ms), Rect::new(r.x, r.y + 58.0, r.w, 52.0), if paused { SOFT } else { TEXT });
             match buttons(ui, r, "countdown", &[(if paused { "Resume" } else { "Pause" }, true), ("+5 min", false), ("Stop", false)]) {
                 Some(0) => { app.ask(|s| s.data.timers.pause_countdown(!paused)); }
                 Some(1) => { app.ask(|s| s.data.timers.add(Duration::from_secs(300))); }
@@ -114,7 +119,7 @@ impl Timers {
         let typing = !self.length.trim().is_empty();
         // the figure says what will start; under it, the same in words ("1:30" could be read two ways)
         let shown = other.map_or_else(|| "00:00".into(), |d| clock(d.as_secs_f64()));
-        ui.text(&shown, Rect::new(r.x, r.y + 30.0, r.w, 50.0), Text { color: if other.is_some() { TEXT } else { SOFT }, ..FIGURE });
+        show(ui, app, &shown, Rect::new(r.x, r.y + 30.0, r.w, 50.0), if other.is_some() { TEXT } else { SOFT });
         if typing {
             let (words, colour) = match other { Some(d) => (length_words(ui, d.as_secs()), SOFT), None => (ui.t("Type minutes, like 90, or 1:30:00.").into(), WARN) };
             ui.text(&words, Rect::new(r.x, r.y + 82.0, r.w, 16.0), Text { color: colour, ..SMALL.center() });
@@ -151,7 +156,7 @@ impl Timers {
         let name = match phase { Phase::Work => "Focus", Phase::ShortBreak => "Short break", Phase::LongBreak => "Long break" };
         let paused = p.is_some_and(|p| p.run.paused());
         ui.label(name, Rect::new(r.x, r.y + 30.0, r.w, 18.0), Text { color: colour, ..BODY.bold().center() });
-        ui.text(&count(ms), Rect::new(r.x, r.y + 50.0, r.w, 52.0), Text { color: if paused { SOFT } else { TEXT }, ..FIGURE });
+        show(ui, app, &count(ms), Rect::new(r.x, r.y + 50.0, r.w, 52.0), if paused { SOFT } else { TEXT });
         if let Some(p) = p {
             let b = Rect::new(r.cx() - 80.0, r.y + 108.0, 160.0, 4.0);
             ui.rect(b, 2.0, LINE);
@@ -184,7 +189,7 @@ impl Timers {
         let laps = w.laps.clone();
         // the figure makes room for the laps
         let at = if laps.is_empty() { 58.0 } else { 21.0 };
-        ui.text(&tenths(ms), Rect::new(r.x, r.y + at, r.w, 50.0), FIGURE);
+        show(ui, app, &tenths(ms), Rect::new(r.x, r.y + at, r.w, 50.0), TEXT);
         let what = if running {
             buttons(ui, r, "watch-on", &[("Pause", true), ("Lap", false)])
         } else if ms > 0 {
@@ -327,6 +332,9 @@ impl Timers {
 
 impl Page for Timers {
     fn height(&self, _app: &App) -> f32 { CARD }
+    fn notch_height(&self, app: &App) -> f32 {
+        match self.tab(app) { 0 => if app.timers.countdown.is_some() { 152.0 } else { 178.0 }, 1 => 178.0, 2 if app.timers.stopwatch.laps.is_empty() => 148.0, _ => CARD }
+    }
 
     fn beat(&self, app: &App) -> Option<f64> {
         let t = &app.timers;

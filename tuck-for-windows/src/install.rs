@@ -2,7 +2,8 @@
 use std::{fs, os::windows::process::CommandExt, path::{Path, PathBuf}, process::Command, time::{Duration, Instant}};
 use windows::{core::*, Win32::{Foundation::*, System::{Com::*, Registry::*, Threading::*}, UI::{Shell::*, WindowsAndMessaging::*}}};
 
-const UNINSTALL: &str = r"Software\Microsoft\Windows\CurrentVersion\Uninstall\Tuck";
+/// A copy to try is installed beside the real one, under a name of its own.
+fn entry() -> String { format!(r"Software\Microsoft\Windows\CurrentVersion\Uninstall\{}", crate::data::autostart::name()) }
 
 /// The GPL and the notices go with the program.
 const PAPERS: [(&str, &str); 3] = [("LICENSE.txt", include_str!("../LICENSE")), ("THIRD-PARTY-NOTICES.md", include_str!("../THIRD-PARTY-NOTICES.md")), ("Inter-OFL.txt", include_str!("../assets/fonts/OFL.txt"))];
@@ -12,7 +13,7 @@ fn shortcut() -> Option<PathBuf> { std::env::var_os("APPDATA").map(|p| Path::new
 
 /// Closes the running island and waits until its program is gone.
 pub fn close_running() -> bool { unsafe {
-    let Ok(h) = FindWindowW(w!("TuckIsland"), None) else { return true };
+    let Ok(h) = FindWindowW(crate::ui::window::class(), None) else { return true };
     let mut pid = 0; GetWindowThreadProcessId(h, Some(&mut pid));
     let Ok(p) = OpenProcess(PROCESS_SYNCHRONIZE, false, pid) else { return false };
     let _ = PostMessageW(Some(h), WM_CLOSE, WPARAM(0), LPARAM(0));
@@ -40,7 +41,7 @@ pub fn install(program: &[u8], autostart: bool) -> std::result::Result<PathBuf, 
     // Claude Code was connected to a Tuck in another place: it goes on with this one. Failing that, Settings says so.
     if let Some(s) = crate::data::claude::settings_path() && crate::data::claude::connected(&s, &exe) == crate::data::claude::Connected::Elsewhere { let _ = crate::data::claude::connect(&s, &exe); }
     // it was on for a Tuck in another place: it stays on, for this one
-    if autostart || crate::data::autostart::read(crate::data::autostart::NAME) != crate::data::autostart::Autostart::Off { crate::data::autostart::set(crate::data::autostart::NAME, &exe, true); }
+    if autostart || crate::data::autostart::read(crate::data::autostart::name()) != crate::data::autostart::Autostart::Off { crate::data::autostart::set(crate::data::autostart::name(), &exe, true); }
     Ok(exe)
 }
 
@@ -50,14 +51,18 @@ pub fn uninstall(data: Option<&Path>) -> std::result::Result<Option<String>, Str
     if !close_running() { return Err("Tuck is still running. Close it and try again.".into()); }
     let mut note = None;
     crate::sys::notify::restore();
+    crate::sys::taskbar::restore();
+    // before his data goes, and with it the note of what was muted
+    crate::sys::mics::give_back();
+    crate::sys::shell::visible(&crate::sys::shell::Config::default(), true);
     if let Some(s) = crate::data::claude::settings_path() {
         if let Err(e) = crate::data::claude::disconnect(&s).or_else(|_| { std::thread::sleep(Duration::from_millis(400)); crate::data::claude::disconnect(&s) }) {
             note = Some(format!("Claude Code's settings still mention Tuck: {e}\nRemove the hooks that run tuck.exe from {}", s.display()));
         }
     }
-    if let Ok(me) = std::env::current_exe() { crate::data::autostart::set(crate::data::autostart::NAME, &me, false); }
+    if let Ok(me) = std::env::current_exe() { crate::data::autostart::set(crate::data::autostart::name(), &me, false); }
     if let Some(l) = shortcut() { let _ = fs::remove_file(l); }
-    unsafe { let _ = RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL)); }
+    unsafe { let _ = RegDeleteKeyW(HKEY_CURRENT_USER, &HSTRING::from(entry())); }
     // the popup guard ends with the island; it may hold its file a moment longer
     if let Some(g) = crate::sys::notify::guard_path() {
         for _ in 0..15 { if !g.exists() || fs::remove_file(&g).is_ok() { break; } std::thread::sleep(Duration::from_millis(200)); }
@@ -76,7 +81,7 @@ pub fn uninstall(data: Option<&Path>) -> std::result::Result<Option<String>, Str
 fn text(name: &str, v: &str) -> std::result::Result<(), String> { let w: Vec<u16> = v.encode_utf16().chain([0]).collect(); put(name, REG_SZ, unsafe { std::slice::from_raw_parts(w.as_ptr() as _, w.len() * 2) }) }
 fn number(name: &str, v: u32) -> std::result::Result<(), String> { put(name, REG_DWORD, &v.to_le_bytes()) }
 fn put(name: &str, kind: REG_VALUE_TYPE, v: &[u8]) -> std::result::Result<(), String> { unsafe {
-    RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(UNINSTALL), &HSTRING::from(name), kind.0, Some(v.as_ptr() as _), v.len() as u32).ok().map_err(|e| e.message())
+    RegSetKeyValueW(HKEY_CURRENT_USER, &HSTRING::from(entry()), &HSTRING::from(name), kind.0, Some(v.as_ptr() as _), v.len() as u32).ok().map_err(|e| e.message())
 } }
 fn link(at: &Path, to: &Path) -> Result<()> { unsafe {
     let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);

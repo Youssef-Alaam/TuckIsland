@@ -44,6 +44,8 @@ fn flip(muted: &mut Vec<String>, app: &str) {
 impl Page for Notices {
     /// One card whatever is in it: the list scrolls.
     fn height(&self, _app: &App) -> f32 { CARD }
+    /// Three of them, and the beginning of a fourth to say that there are more.
+    fn notch_height(&self, app: &App) -> f32 { (HEAD + GAP + if banner(app).is_some() { BANNER + GAP } else { 0.0 } + if app.notices.is_empty() { 64.0 } else { app.notices.len() as f32 * (NOTE + GAP) - GAP }).min(284.0) }
 
     fn beat(&self, app: &App) -> Option<f64> { (!app.notices.is_empty()).then_some(30.0) }
 

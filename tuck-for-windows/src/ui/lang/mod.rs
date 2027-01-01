@@ -18,7 +18,9 @@ mod apps;
 mod claude;
 mod settings;
 mod command;
-const ALL: &[Words] = &[common::WORDS, island::WORDS, home::WORDS, media::WORDS, notices::WORDS, control::WORDS, calendar::WORDS, weather::WORDS, timers::WORDS, todo::WORDS, notes::WORDS, clipboard::WORDS, shelf::WORDS, apps::WORDS, claude::WORDS, settings::WORDS, command::WORDS];
+mod dock;
+mod widgets;
+const ALL: &[Words] = &[common::WORDS, island::WORDS, home::WORDS, media::WORDS, notices::WORDS, control::WORDS, calendar::WORDS, weather::WORDS, timers::WORDS, todo::WORDS, notes::WORDS, clipboard::WORDS, shelf::WORDS, apps::WORDS, claude::WORDS, settings::WORDS, command::WORDS, dock::WORDS, widgets::WORDS];
 pub fn arabic(english: &str) -> Option<&'static str> {
     static MAP: OnceLock<HashMap<&str, &str>> = OnceLock::new();
     MAP.get_or_init(|| ALL.iter().flat_map(|w| w.iter().copied()).collect()).get(english).copied()

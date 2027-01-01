@@ -25,9 +25,11 @@ fn small_button(ui: &mut Ui, r: Rect, english: &str) -> bool {
 
 impl Page for Shelf {
     fn height(&self, _app: &App) -> f32 { CARD }
+    /// As many rows as there are, up to ten, and the button under them.
+    fn notch_height(&self, app: &App) -> f32 { if app.shelf.is_empty() { 80.0 } else { (app.shelf.len() as f32).clamp(1.0, 10.0) * ROW + 32.0 } }
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
         if app.shelf.is_empty() { ui.empty(r, "Drop files on the island to keep them here"); return; }
-        let list = Rect::new(r.x, r.y, r.w, 7.0 * ROW);
+        let list = Rect::new(r.x, r.y, r.w, r.h - 32.0);
         let total = app.shelf.len() as f32 * ROW;
         let w = if total > list.h { list.w - 8.0 } else { list.w };
         let mut opened = false;

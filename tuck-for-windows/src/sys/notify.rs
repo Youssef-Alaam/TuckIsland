@@ -10,7 +10,9 @@ use windows::{core::*, ApplicationModel::AppDisplayInfo, Graphics::Imaging::*, U
 
 mod popups;
 mod launch;
-pub use popups::{WATCHDOG_ARG, guard_path, look as popup_state, report as popup_report, guard_main, run_watchdog_if_asked};
+mod cleared;
+use cleared::Cleared;
+pub use popups::{WATCHDOG_ARG, guard_path, guarded, on_guard, look as popup_state, report as popup_report, guard_main, run_watchdog_if_asked};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Notice { pub id: u32, pub app_id: String, pub app: String, pub title: String, pub body: String, pub icon: Option<Image>, pub at: chrono::DateTime<chrono::Local>, /** there before we started: list it, don't pop it */ pub old: bool }
@@ -28,14 +30,15 @@ impl Notify {
         let t = tx.clone();
         let popups = popups::Popups::start(move || { let _ = t.send(Cmd::Look); }).map(Arc::new);
         let (a, p) = (access.clone(), popups.as_ref().map(Arc::downgrade));
-        let (mut known, mut first) = (HashSet::new(), true);
+        let (mut known, mut first) = (HashMap::new(), true);
+        let mut cleared = Cleared::load(crate::data::dir().join("cleared.json"));
         crate::keep::keep_trying("notify", move || {
             let nudge = || if let Some(p) = p.as_ref().and_then(|p| p.upgrade()) { p.nudge() };
             // however it ends: nobody reads now, so Windows shows its own
             struct Stopped<'a>(&'a dyn Fn());
             impl Drop for Stopped<'_> { fn drop(&mut self) { popups::reading(false); (self.0)(); } }
             let _stopped = Stopped(&nudge);
-            run(&bus, &rx, &a, &nudge, &mut known, &mut first)
+            run(&bus, &rx, &a, &nudge, &mut known, &mut first, &mut cleared)
         });
         Self { tx, access, popups }
     }
@@ -72,7 +75,7 @@ pub fn restore() { popups::restore() }
 
 // ---------------------------------------------------------------- the reader
 
-fn run(bus: &Bus, rx: &mpsc::Receiver<Cmd>, access: &AtomicU8, nudge: &dyn Fn(), known: &mut HashSet<u32>, first: &mut bool) -> bool {
+fn run(bus: &Bus, rx: &mpsc::Receiver<Cmd>, access: &AtomicU8, nudge: &dyn Fn(), known: &mut HashMap<u32, i64>, first: &mut bool, cleared: &mut Cleared) -> bool {
     unsafe { let _ = RoInitialize(RO_INIT_MULTITHREADED); }
     let listener = match UserNotificationListener::Current() { Ok(l) => l, Err(e) => { crate::note!("notifications: no listener: {}", e.code()); access.store(1, SeqCst); return false; } };
     let note = |s: UserNotificationListenerAccessStatus| access.store(match s { UserNotificationListenerAccessStatus::Allowed => 0, UserNotificationListenerAccessStatus::Denied => 1, _ => 2 }, SeqCst);
@@ -83,7 +86,7 @@ fn run(bus: &Bus, rx: &mpsc::Receiver<Cmd>, access: &AtomicU8, nudge: &dyn Fn(),
         // Taken before reading: a write during the read makes us read again.
         let (seen, at) = (stamp(), Instant::now());
         if access.load(SeqCst) == 0 {
-            match read(bus, &listener, known, &mut icons, *first) {
+            match read(bus, &listener, known, &mut icons, *first, cleared) {
                 // after a long sleep Windows' own were shown again: hide them now, not at the next one
                 Ok(()) => { *first = false; bad = 0; let late = popups::overdue(); popups::reading(true); if !healthy || late { healthy = true; nudge(); } }
                 Err(e) => {
@@ -107,14 +110,36 @@ fn run(bus: &Bus, rx: &mpsc::Receiver<Cmd>, access: &AtomicU8, nudge: &dyn Fn(),
             match next {
                 Ok(Cmd::Look) => {}
                 Ok(Cmd::Break) => panic!("asked to"),
-                Ok(Cmd::Dismiss(id)) => { let _ = listener.RemoveNotification(id); }
-                Ok(Cmd::Clear) => { let _ = listener.ClearNotifications(); }
+                Ok(Cmd::Dismiss(id)) => take_away(bus, &listener, known, cleared, &[id]),
+                // one by one: with `ClearNotifications` they all stayed in the list, and nothing said so
+                Ok(Cmd::Clear) => { let all: Vec<u32> = known.keys().copied().collect(); take_away(bus, &listener, known, cleared, &all); }
                 Ok(Cmd::Stop) | Err(mpsc::RecvTimeoutError::Disconnected) => { popups::reading(false); return true; }
                 Err(mpsc::RecvTimeoutError::Timeout) => break,
             }
             next = match rx.try_recv() { Ok(c) => Ok(c), Err(_) => break };
         }
     }
+}
+
+/// Off the island at once and for good, and out of Windows' list. What Windows keeps nevertheless is remembered as cleared.
+fn take_away(bus: &Bus, l: &UserNotificationListener, known: &mut HashMap<u32, i64>, cleared: &mut Cleared, ids: &[u32]) {
+    let gone: Vec<(u32, i64)> = ids.iter().filter_map(|id| known.remove(id).map(|at| (*id, at))).collect();
+    cleared.add(&gone);
+    for (id, _) in &gone { bus.send(Event::NoticeGone(*id)); }
+    let no: Vec<HRESULT> = gone.iter().filter_map(|(id, _)| l.RemoveNotification(*id).err()).map(|e| e.code()).collect();
+    if let Some(e) = no.first() { crate::note!("notifications: Windows kept {} of {} that were cleared: {e}", no.len(), gone.len()); }
+}
+/// For the tests: a copy beside sees, and can take away, only nameless notices without words, made after this moment (seconds
+/// since 1970). His own are never in its list (`scripts/notices_unseen.py`).
+fn only() -> Option<i64> {
+    static O: std::sync::OnceLock<Option<i64>> = std::sync::OnceLock::new();
+    *O.get_or_init(|| if crate::ui::window::beside() { std::env::var("TUCK_NOTICES_TRY").ok()?.parse().ok() } else { None })
+}
+fn texts(n: &UserNotification) -> Vec<String> {
+    (|| -> Result<Vec<String>> {
+        let b = n.Notification()?.Visual()?.GetBinding(&KnownNotificationBindings::ToastGeneric()?)?;
+        Ok(b.GetTextElements()?.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string_lossy()).collect())
+    })().unwrap_or_default()
 }
 
 /// When Windows last wrote to its notification store, and the size. Asked by handle: the folder's copy lags behind.
@@ -125,11 +150,20 @@ fn stamp() -> Option<(u64, u64)> {
     Some((m.last_write_time(), m.file_size()))
 }
 /// Sends what is new and what is gone.
-fn read(bus: &Bus, l: &UserNotificationListener, known: &mut HashSet<u32>, icons: &mut HashMap<String, Option<Image>>, first: bool) -> Result<()> {
+fn read(bus: &Bus, l: &UserNotificationListener, known: &mut HashMap<u32, i64>, icons: &mut HashMap<String, Option<Image>>, first: bool, cleared: &mut Cleared) -> Result<()> {
     let list = l.GetNotificationsAsync(NotificationKinds::Toast)?.join()?;
-    let (mut now, mut new) = (HashSet::new(), vec![]);
-    for n in list { let Ok(id) = n.Id() else { continue }; now.insert(id); if !known.contains(&id) { new.push((id, n)); } }
-    let gone: Vec<u32> = known.difference(&now).copied().collect();
+    let (mut now, mut new, mut there) = (HashMap::new(), vec![], HashSet::new());
+    for n in list {
+        let Ok(id) = n.Id() else { continue };
+        let at = n.CreationTime().map_or(0, |t| t.universal_time);
+        if only().is_some_and(|from| local_time(at).timestamp() < from || n.AppInfo().is_ok() || texts(&n).iter().any(|t| !t.is_empty())) { continue; }
+        there.insert((id, at));
+        if cleared.has(id, at) { continue; }
+        now.insert(id, at);
+        if !known.contains_key(&id) { new.push((id, n)); }
+    }
+    cleared.tidy(&there);
+    let gone: Vec<u32> = known.keys().filter(|k| !now.contains_key(k)).copied().collect();
     for id in &gone { bus.send(Event::NoticeGone(*id)); }
     let mut out: Vec<Notice> = new.into_iter().filter_map(|(id, n)| notice(id, &n, icons, first)).collect();
     out.sort_by_key(|n| n.at);
@@ -154,10 +188,8 @@ fn notice(id: u32, n: &UserNotification, icons: &mut HashMap<String, Option<Imag
     let app_id = info.as_ref().and_then(|i| i.AppUserModelId().ok()).map(|s| s.to_string_lossy()).unwrap_or_default();
     let show = info.as_ref().and_then(|i| i.DisplayInfo().ok());
     let app = show.as_ref().and_then(|d| d.DisplayName().ok()).map(|s| s.to_string_lossy()).unwrap_or_default();
-    let texts = (|| -> Result<Vec<String>> {
-        let b = n.Notification()?.Visual()?.GetBinding(&KnownNotificationBindings::ToastGeneric()?)?;
-        Ok(b.GetTextElements()?.into_iter().filter_map(|t| t.Text().ok()).map(|t| t.to_string_lossy()).collect())
-    })().unwrap_or_default();
+    let mut texts = texts(n);
+    if only().is_some() { texts = vec!["Test".into()]; }
     if texts.is_empty() && app.is_empty() { return None; }
     let (title, body) = words(texts, &app);
     if icons.len() > 64 { icons.clear(); }
@@ -268,16 +300,20 @@ fn open(id: &str) { unsafe {
     }
     CoUninitialize();
 } }
-fn class(h: HWND) -> String { let mut b = [0u16; 64]; let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize; String::from_utf16_lossy(&b[..n]) }
+pub(super) fn class(h: HWND) -> String { let mut b = [0u16; 64]; let n = unsafe { GetClassNameW(h, &mut b) }.max(0) as usize; String::from_utf16_lossy(&b[..n]) }
 /// Windows keeps invisible frames of Store apps that were closed.
-fn empty_frame(h: HWND) -> bool {
+pub(super) fn empty_frame(h: HWND) -> bool {
     let mut cloaked = 0u32;
     class(h) == "ApplicationFrameWindow" && unsafe { DwmGetWindowAttribute(h, DWMWA_CLOAKED, &mut cloaked as *mut _ as _, 4).is_ok() && cloaked != 0 && !IsIconic(h).as_bool() }
 }
+/// The program a Start menu entry points at.
+pub(super) fn target_of(id: &str) -> Option<String> { unsafe {
+    SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(format!(r"shell:AppsFolder\{id}")), None).and_then(|i| i.GetString(&PKEY_TARGET)).ok()
+        .map(|p| { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as _)); s }).filter(|s| s.to_lowercase().ends_with(".exe"))
+} }
 /// The app's frontmost window: same app id on the window or its process, or the program its Start entry points at.
 pub fn window_of(id: &str) -> Option<HWND> { unsafe {
-    let target = SHCreateItemFromParsingName::<_, _, IShellItem2>(&HSTRING::from(format!(r"shell:AppsFolder\{id}")), None).and_then(|i| i.GetString(&PKEY_TARGET)).ok()
-        .map(|p| { let s = p.to_string().unwrap_or_default(); CoTaskMemFree(Some(p.0 as _)); s.to_lowercase() }).filter(|s| s.ends_with(".exe"));
+    let target = target_of(id).map(|s| s.to_lowercase());
     let mut all: Vec<HWND> = vec![];
     unsafe extern "system" fn each(h: HWND, l: LPARAM) -> BOOL { unsafe {
         if IsWindowVisible(h).as_bool() && GetWindow(h, GW_OWNER).map_or(true, |o| o.is_invalid()) && GetWindowLongPtrW(h, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW.0 == 0 && GetWindowTextLengthW(h) > 0 { (*(l.0 as *mut Vec<HWND>)).push(h); }

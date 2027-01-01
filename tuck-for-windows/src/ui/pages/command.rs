@@ -62,6 +62,7 @@ fn samples(text: &str, now: NaiveDateTime) -> Vec<Hit> {
 
 impl Page for Command {
     fn height(&self, _app: &App) -> f32 { CARD }
+    fn notch_height(&self, _app: &App) -> f32 { HEAD + if self.hits.is_empty() { 60.0 } else { self.hits.len().min(FIT) as f32 * ROW } }
     fn shown(&mut self, _app: &mut App) { *self = Self::default(); }
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
         let field = id("command", 0);

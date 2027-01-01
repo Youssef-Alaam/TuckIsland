@@ -1,6 +1,6 @@
 //! Settings.
 use super::prelude::*;
-use crate::data::{self, autostart::{self, Autostart}, calendar::Problem, claude::Connected, google::{self, SignIn}, settings::{CalendarLink, Dots, Language, Page as Name, PageChoice, Settings as Chosen, Shows, Side}, update};
+use crate::{core::life::Energy, data::{self, autostart::{self, Autostart}, calendar::Problem, claude::Connected, google::{self, SignIn}, settings::{CalendarLink, Dots, Language, Page as Name, PageChoice, Settings as Chosen, Shape, Shows, Side}, update}};
 
 /// What the registry and files say is read when the page comes up and after a change, never while drawing.
 #[derive(Default)]
@@ -13,6 +13,12 @@ pub struct Settings {
     name: String, url: String, wrong: Option<&'static str>,
     removing: Option<String>,
     changed_file: bool,
+    /// typed for the widgets: a habit, what is counted down to and when, the folder with photos
+    habit: String, event: String, date: String, folder: String, book: String, pages: String, no: Option<&'static str>,
+    /// opened from a widget: nothing but them
+    only: bool,
+    /// what the pictures in the picker show; made when they are first drawn
+    pictures: Option<crate::widgets::picker::Pictures>,
 }
 
 const ROW: f32 = 32.0;
@@ -62,6 +68,13 @@ fn new_link(name: &str, address: &str, have: &[CalendarLink]) -> Result<Calendar
     Ok(CalendarLink { name: name.to_string(), url, on: true })
 }
 
+/// "84 of 312", in any words between; the page lies in the book.
+fn pages_of(s: &str) -> Option<(u32, u32)> {
+    let mut n = s.split(|c: char| !c.is_ascii_digit()).filter(|p| !p.is_empty()).map(str::parse::<u32>);
+    let (a, b) = (n.next()?.ok()?, n.next()?.ok()?);
+    (n.next().is_none() && b > 0 && a <= b && b < 100_000).then_some((a, b))
+}
+
 /// A quiet name over a section: space sets it apart, no line.
 fn heading(ui: &mut Ui, x: f32, y: &mut f32, w: f32, english: &str) {
     *y += 16.0;
@@ -90,7 +103,7 @@ fn switch(ui: &mut Ui, x: f32, y: &mut f32, w: f32, name: &str, english: &str, o
 
 impl Settings {
     fn read(&mut self, app: &App) {
-        self.autostart = app.ask(|_| autostart::read(autostart::NAME));
+        self.autostart = app.ask(|_| autostart::read(autostart::name()));
         self.claude = app.ask(|_| read_claude()).flatten();
         let listed = app.ask(|s| s.data.apps.all());
         self.apps = app.notices.iter().map(|n| (n.app_id.clone(), n.app.clone()))
@@ -111,7 +124,7 @@ impl Settings {
         let on = match self.autostart { Some(a) => a == Autostart::On, None => set.start_with_windows };
         if switch(ui, x, y, w, "autostart", "Start with Windows", on) {
             let want = !on;
-            let done = app.ask(|_| std::env::current_exe().is_ok_and(|exe| autostart::set(autostart::NAME, &exe, want)));
+            let done = app.ask(|_| std::env::current_exe().is_ok_and(|exe| autostart::set(autostart::name(), &exe, want)));
             if let Some(ok) = done {
                 self.refused = !ok;
                 if ok { change(app, |c| c.start_with_windows = want); }
@@ -127,7 +140,27 @@ impl Settings {
             note(ui, x, y, w, s, BAD);
         }
         *y += 4.0;
-        ui.label("Island position", Rect::new(x, *y, w, 24.0), BODY);
+        ui.label("Shape", Rect::new(x, *y, w, 24.0), BODY);
+        *y += 28.0;
+        let shapes = [Shape::Notch, Shape::Island];
+        let words = [ui.t("Notch"), ui.t("Floating island")];
+        if let Some(n) = ui.choice(id("shape", 0), Rect::new(x, *y, w, 40.0), &words, shapes.iter().position(|&s| s == set.shape).unwrap_or(0)) { change(app, |c| c.shape = shapes[n]); }
+        *y += 48.0;
+        ui.label("Tuck on the desktop", Rect::new(x, *y, w, 24.0), BODY);
+        *y += 28.0;
+        let trips = [Energy::Lively, Energy::Calm, Energy::Still];
+        let words = [ui.t("Lively"), ui.t("Calm"), ui.t("Stays home")];
+        if let Some(n) = ui.choice(id("trips", 0), Rect::new(x, *y, w, 40.0), &words, trips.iter().position(|&t| t == set.trips).unwrap_or(1)) { change(app, |c| c.trips = trips[n]); }
+        *y += 48.0;
+        // the notch is joined to the top edge and has icons instead of dots
+        if set.shape == Shape::Notch {
+            if (set.position.offset - 0.5).abs() > 0.001 {
+                if ui.button(id("middle", 0), Rect::new(x, *y, w, 32.0), "Put it back in the middle", false) { change(app, |c| c.position.offset = 0.5); }
+                *y += 40.0;
+            }
+            return;
+        }
+        ui.label("Island positio", Rect::new(x, *y, w, 24.0), BODY);
         *y += 28.0;
         let sides = [Side::Top, Side::Bottom, Side::Left, Side::Right];
         let words = [ui.t("Top"), ui.t("Bottom"), ui.t("Left"), ui.t("Right")];
@@ -147,6 +180,134 @@ impl Settings {
         let words = [ui.t(if app.arabic { "Left" } else { "Right" }), ui.t("Bottom")];
         if let Some(n) = ui.choice(id("dots", 0), Rect::new(x, *y, w, 40.0), &words, places.iter().position(|&d| d == set.dots).unwrap_or(0)) { change(app, |c| c.dots = places[n]); }
         *y += 40.0;
+    }
+
+    fn dock(&mut self, ui: &mut Ui, x: f32, y: &mut f32, w: f32, app: &mut App) {
+        let on = app.settings.dock.on;
+        heading(ui, x, y, w, "Dock");
+        if switch(ui, x, y, w, "dock", "Show the dock", on) { change(app, |c| c.dock.on = !on); }
+        let s = ui.t("Your apps at the bottom of the main screen. Windows' taskbar hides until you touch the bottom edge, and is put back when this is off.");
+        note(ui, x, y, w, s, SOFT);
+        if on {
+            use crate::core::dock::Size;
+            ui.label("Size", Rect::new(x, *y, w, 24.0), BODY);
+            *y += 28.0;
+            let sizes = [Size::Small, Size::Medium, Size::Large];
+            let words = [ui.t("Small"), ui.t("Medium"), ui.t("Large")];
+            if let Some(n) = ui.choice(id("dock size", 0), Rect::new(x, *y, w, 40.0), &words, sizes.iter().position(|s| *s == app.settings.dock.size).unwrap_or(1)) { change(app, |c| c.dock.size = sizes[n]); }
+            *y += 48.0;
+            let hide = app.settings.dock.hide_taskbar;
+            if switch(ui, x, y, w, "hide taskbar", "Hide the taskbar completely", hide) { change(app, |c| c.dock.hide_taskbar = !hide); }
+            let s = ui.t("Ctrl+Alt+B calls the taskbar and sends it away. Ctrl+Alt+Shift+B brings it back for good, even if Tuck hangs.");
+            note(ui, x, y, w, s, SOFT);
+        }
+    }
+
+    pub fn widgets_only() -> Self { Self { only: true, ..Default::default() } }
+    fn look(&mut self, ui: &mut Ui, x: f32, y: &mut f32, w: f32, app: &mut App) {
+        use crate::widgets::look::Look;
+        let now = app.settings.looks.look;
+        heading(ui, x, y, w, "Look");
+        for (row, three) in Look::ALL.chunks(3).enumerate() {
+            let words: Vec<&str> = three.iter().map(|l| ui.t(l.name())).collect();
+            if let Some(n) = ui.choice(id("look", row), Rect::new(x, *y, w, 36.0), &words, three.iter().position(|l| *l == now).unwrap_or(usize::MAX)) { change(app, |c| c.looks.look = three[n]); }
+            *y += 42.0;
+        }
+        let s = ui.t("One look for the dock and the widgets. Your wallpaper is never changed.");
+        note(ui, x, y, w, s, SOFT);
+    }
+    /// `see`: the part of the page that is in sight.
+    fn widgets(&mut self, ui: &mut Ui, x: f32, y: &mut f32, w: f32, app: &mut App, see: Rect) {
+        use crate::widgets::{Book, Countdown, Habit, Kind, Water};
+        let set = app.settings.clone();
+        if !self.only { self.look(ui, x, y, w, app); }
+        heading(ui, x, y, w, "Widgets on the desktop");
+        let s = ui.t("Click one to put it on the desktop, click again to take it off. Drag them there as you like.");
+        note(ui, x, y, w, s, SOFT);
+        let pictures = self.pictures.get_or_insert_with(|| crate::widgets::picker::Pictures::of(app));
+        let (gap, tall) = (8.0, 112.0);
+        let wide = (w - gap) / 2.0;
+        for (n, k) in Kind::ALL.into_iter().enumerate() {
+            let on = set.widgets.is_on(k);
+            let r = Rect::new(x + (n % 2) as f32 * (wide + gap), *y + (n / 2) as f32 * (tall + gap), wide, tall);
+            if ui.click(id("widget", n), r) { change(app, |c| c.widgets.set_on(k, !on)); }
+            // only what is in sight is drawn
+            if r.bottom() < see.y || r.y > see.bottom() { continue; }
+            let hot = ui.hot(r);
+            ui.rect(r, 12.0, if hot { TILE_HOT } else { TILE });
+            let place = ui.place(Rect::new(r.x + 8.0, r.y + 8.0, r.w - 16.0, tall - 40.0));
+            pictures.draw(ui.g, k, place, app);
+            ui.label(k.name(), Rect::new(r.x + 12.0, r.bottom() - 28.0, r.w - 44.0, 22.0), Text { color: if on { TEXT } else { SOFT }, weight: 500, ..BODY });
+            let tick = Rect::new(r.right() - 28.0, r.bottom() - 26.0, 18.0, 18.0);
+            if on { ui.circle(tick, ACCENT); ui.icon('\u{E73E}', tick, 11.0, ON_ACCENT); ui.g.outline(ui.place(r).inset(0.75), 11.25, 1.5, TEXT); } else { ui.hoop(tick, 1.4, SOFT); }
+        }
+        *y += Kind::ALL.len().div_ceil(2) as f32 * (tall + gap) + 4.0;
+        if !set.widgets.places.is_empty() { if ui.button(id("line up", 0), Rect::new(x, *y, w, 32.0), "Line them up", false) { change(app, |c| c.widgets.places.clear()); } *y += 40.0; }
+        for k in Kind::ALL {
+            if !set.widgets.is_on(k) { continue; }
+            // what a widget needs to know, under its name
+            if matches!(k, Kind::Habits | Kind::Countdown | Kind::Water | Kind::Reading | Kind::Photos) || k == Kind::Pictures && !set.widgets.is_on(Kind::Photos) || k == Kind::Weather && set.weather_city.is_none() || k == Kind::Prayer { *y += 8.0; section(ui, x, y, w, k.name()); }
+            match k {
+                Kind::Prayer => { let s = ui.t("Asks api.aladhan.com once a month."); note(ui, x, y, w, s, SOFT); }
+                Kind::Weather if set.weather_city.is_none() => { let s = ui.t("The city is chosen on the Weather page."); note(ui, x, y, w, s, SOFT); }
+                Kind::Habits => {
+                    for (n, h) in set.widgets.habits.iter().enumerate() {
+                        ui.text(&h.name, Rect::new(x + 12.0, *y, w - 100.0, ROW), BODY);
+                        if small(ui, id("habit remove", n), Rect::new(x + w - 76.0, *y + 4.0, 76.0, 24.0), "Remove", false) { change(app, |c| if n < c.widgets.habits.len() { c.widgets.habits.remove(n); }); }
+                        *y += ROW;
+                    }
+                    if set.widgets.habits.len() < 4 {
+                        let enter = ui.field(id("habit", 0), Rect::new(x, *y, w - 80.0, 32.0), &mut self.habit, "New habit");
+                        if (ui.button(id("habit add", 0), Rect::new(x + w - 72.0, *y, 72.0, 32.0), "Add", false) || enter) && !self.habit.trim().is_empty() { let name = std::mem::take(&mut self.habit).trim().to_string(); change(app, |c| c.widgets.habits.push(Habit { name, done: vec![] })); ui.again(); }
+                        *y += 40.0;
+                    }
+                }
+                Kind::Countdown => {
+                    ui.field(id("event", 0), Rect::new(x, *y, w, 32.0), &mut self.event, "Counting down to");
+                    *y += 38.0;
+                    let enter = ui.field(id("event date", 0), Rect::new(x, *y, w - 80.0, 32.0), &mut self.date, "Date, as 2027-01-30");
+                    if ui.button(id("event save", 0), Rect::new(x + w - 72.0, *y, 72.0, 32.0), "Save", false) || enter {
+                        match chrono::NaiveDate::parse_from_str(self.date.trim(), "%Y-%m-%d") { Ok(date) => { self.no = None; let name = self.event.trim().to_string(); change(app, |c| c.widgets.countdown = Some(Countdown { name, date })); } Err(_) => self.no = Some("That is not a date.") }
+                        ui.again();
+                    }
+                    *y += 40.0;
+                }
+                Kind::Photos | Kind::Pictures if k == Kind::Photos || !set.widgets.is_on(Kind::Photos) => {
+                    let enter = ui.field(id("photos", 0), Rect::new(x, *y, w - 80.0, 32.0), &mut self.folder, "Folder with photos");
+                    if ui.button(id("photos save", 0), Rect::new(x + w - 72.0, *y, 72.0, 32.0), "Save", false) || enter {
+                        let p = std::path::PathBuf::from(self.folder.trim().trim_matches('"'));
+                        if p.is_absolute() && p.is_dir() { self.no = None; change(app, |c| c.widgets.photos = Some(p)); } else { self.no = Some("There is no such folder."); }
+                        ui.again();
+                    }
+                    *y += 40.0;
+                }
+                Kind::Water => {
+                    let goal = set.widgets.water.goal;
+                    let s = format!("{} {goal}", ui.t("Cups a day:"));
+                    ui.text(&s, Rect::new(x, *y, w - 80.0, ROW), BODY);
+                    for (up, glyph, at) in [(false, '\u{E738}', 68.0), (true, '\u{E710}', 32.0)] {
+                        if ui.icon_button(id("cups", up as usize), Rect::new(x + w - at, *y + 2.0, 28.0, 28.0), glyph, 12.0) { change(app, |c| c.widgets.water.goal = step(c.widgets.water.goal, up, 1, Water::MOST)); }
+                    }
+                    *y += ROW;
+                }
+                Kind::Reading => {
+                    ui.field(id("book", 0), Rect::new(x, *y, w, 32.0), &mut self.book, "Name of the book");
+                    *y += 38.0;
+                    let enter = ui.field(id("book pages", 0), Rect::new(x, *y, w - 80.0, 32.0), &mut self.pages, "Page and pages, as 84 of 312");
+                    if ui.button(id("book save", 0), Rect::new(x + w - 72.0, *y, 72.0, 32.0), "Save", false) || enter {
+                        match (self.book.trim(), pages_of(&self.pages)) {
+                            ("", _) => { self.no = None; change(app, |c| c.widgets.book = None); }
+                            (name, Some((page, pages))) => { self.no = None; let name = name.to_string(); change(app, |c| c.widgets.book = Some(Book { name, page, pages })); }
+                            _ => self.no = Some("Write it as 84 of 312."),
+                        }
+                        ui.again();
+                    }
+                    *y += 40.0;
+                }
+                _ => {}
+            }
+        }
+        if let Some(n) = self.no { let s = ui.t(n); note(ui, x, y, w, s, BAD); }
     }
 
     fn pages(&mut self, ui: &mut Ui, x: f32, y: &mut f32, w: f32, app: &mut App) {
@@ -398,16 +559,28 @@ impl Settings {
 impl Page for Settings {
     fn height(&self, _app: &App) -> f32 { MAX_HEIGHT }
     fn shown(&mut self, app: &mut App) {
-        *self = Self { tall: self.tall, ..Default::default() };
-        self.read(app);
+        *self = Self { tall: self.tall, only: self.only, ..Default::default() };
+        let c = &app.settings.widgets;
+        if let Some(e) = &c.countdown { self.event = e.name.clone(); self.date = e.date.to_string(); }
+        self.folder = c.photos.as_ref().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
+        if let Some(b) = &c.book { self.book = b.name.clone(); self.pages = format!("{} {} {}", b.page, if app.arabic { "من" } else { "of" }, b.pages); }
+        if !self.only { self.read(app); }
     }
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
         let (x, w) = (r.x, r.w - 12.0);
         let tall = self.tall.max(r.h);
-        ui.scroll(id("settings", 0), r, tall, |ui, top| {
+        ui.scroll(id("settings", self.only as usize), r, tall, |ui, top| {
             let mut y = top;
             let y = &mut y;
+            if self.only {
+                self.widgets(ui, x, y, w, app, r);
+                let now = *y - top;
+                if (now - self.tall).abs() > 0.5 { self.tall = now; ui.again(); }
+                return;
+            }
             self.general(ui, x, y, w, app);
+            self.dock(ui, x, y, w, app);
+            self.widgets(ui, x, y, w, app, r);
             self.pages(ui, x, y, w, app);
             self.notifications(ui, x, y, w, app);
             self.music(ui, x, y, w, app);
@@ -442,6 +615,10 @@ mod tests {
         move_page(&mut p, Name::Claude, false);
         assert_eq!(p[p.len() - 1].page, Name::Claude);
         move_page(&mut [], Name::Media, false);
+    }
+    #[test] fn a_page_and_a_book() {
+        assert_eq!((pages_of("84 of 312"), pages_of("0/9"), pages_of("5 من 10")), (Some((84, 312)), Some((0, 9)), Some((5, 10))));
+        for bad in ["", "84", "9 of 3", "1 of 2 of 3", "0 of 0", "1 of 99999999999"] { assert_eq!(pages_of(bad), None, "{bad}"); }
     }
     #[test] fn lengths_step_in_range() {
         assert_eq!((30, 20, 1, 5, 120), (step(25, true, 5, 120), step(25, false, 5, 120), step(5, false, 5, 120), step(1, true, 5, 120), step(120, true, 5, 120)));

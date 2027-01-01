@@ -27,6 +27,8 @@ fn small_button(ui: &mut Ui, r: Rect, english: &str) -> bool {
 
 impl Page for Clipboard {
     fn height(&self, _app: &App) -> f32 { CARD }
+    /// As many rows as there are, up to ten, and the button under them.
+    fn notch_height(&self, app: &App) -> f32 { if !app.settings.clipboard_history { 124.0 } else if app.clip.is_empty() { 80.0 } else { (app.clip.len() as f32).clamp(1.0, 10.0) * ROW + 32.0 } }
     fn beat(&self, _app: &App) -> Option<f64> { if self.copied.is_some_and(|c| c.1.elapsed() < COPIED) { Some(0.25) } else { None } }
     fn shown(&mut self, _app: &mut App) { self.copied = None; }
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
@@ -39,7 +41,7 @@ impl Page for Clipboard {
         if app.clip.is_empty() { ui.empty(r, "Nothing copied yet. What you copy shows up here."); return; }
         if let Some((_, at)) = self.copied { match COPIED.checked_sub(at.elapsed()) { Some(left) => ui.wake_in(left), None => self.copied = None } }
 
-        let list = Rect::new(r.x, r.y, r.w, 7.0 * ROW);
+        let list = Rect::new(r.x, r.y, r.w, r.h - 32.0);
         let now = app.now();
         let items: &[Item] = &app.clip;
         let total = items.len() as f32 * ROW;

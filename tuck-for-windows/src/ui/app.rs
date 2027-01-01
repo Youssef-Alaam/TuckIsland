@@ -1,9 +1,15 @@
 //! What the island knows, kept fresh by `take`, and the services it can ask. Pages read the states and call the
 //! services through `ask`, which does nothing in the demo.
-use crate::{bus::*, core::clock::PlaybackClock, data::{self, *}, sys::{audio, control, lyrics, media, notify}};
+use crate::{bus::*, core::clock::PlaybackClock, data::{self, *}, sys::{audio, call, control, lyrics, media, notify}};
 use std::{collections::HashMap, sync::Arc, time::Instant};
 
-pub struct Services { pub media: media::Media, pub audio: audio::Audio, pub notify: notify::Notify, pub control: control::Control, pub data: Data, pub bus: Bus }
+pub struct Services { pub media: media::Media, pub audio: audio::Audio, pub notify: notify::Notify, pub control: control::Control, pub data: Data, pub dock: super::dock::Dock, /** None once its mutes were given back, on the way out */ pub call: Option<call::Calls>, pub bus: Bus }
+
+/// What the taskbar showed all the time, for whoever draws it. `time`: as Windows writes it, without AM and PM.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Status { pub time: String, /** None: a PC without one */ pub battery: Option<Battery>, /** "EN"; empty: not known yet */ pub language: String }
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Battery { pub percent: u8, pub plugged: bool, /** 15 % or less, and not on the cable */ pub low: bool }
 
 /// What a page asks of the island itself.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,6 +24,7 @@ pub struct App {
     pub downloads: data::downloads::State, pub clip: Vec<clip::Item>, pub notes: Vec<notes::Note>, pub todo: Vec<todo::Task>, pub shelf: Vec<shelf::Item>,
     pub icons: HashMap<String, Image>, pub claude: Vec<claude::Request>, pub update: update::State,
     /** new items typed but not entered yet, by page: they are there when the page comes back */ pub drafts: HashMap<&'static str, String>, /** something could not be written to disk */ pub unsaved: bool,
+    pub quick: super::pages::quick::State, /** while one goes on */ pub call: Option<call::State>, /** for pictures: how loud he is */ pub loud: f32,
     pub wants: Vec<Want>, epoch: Instant, /** the demo's fixed time */ pub fixed: Option<(chrono::NaiveDateTime, u64)>,
 }
 
@@ -26,7 +33,7 @@ impl App {
         Self { svc: None, settings, arabic, media: Default::default(), play: Default::default(), lyrics: Default::default(), audio: Default::default(), wave: Default::default(),
             control: Default::default(), notices: vec![], timers: Default::default(), calendar: Default::default(), sign_in: Default::default(), weather: Default::default(), places: Default::default(),
             downloads: Default::default(), clip: vec![], notes: vec![], todo: vec![], shelf: vec![], icons: Default::default(), claude: vec![], update: update::State::UpToDate,
-            drafts: Default::default(), unsaved: false, wants: vec![], epoch: Instant::now(), fixed: None }
+            drafts: Default::default(), unsaved: false, quick: Default::default(), call: None, loud: 0.0, wants: vec![], epoch: Instant::now(), fixed: None }
     }
     pub fn ask<R>(&self, f: impl FnOnce(&Services) -> R) -> Option<R> { self.svc.as_ref().map(f) }
     pub fn want(&mut self, w: Want) { self.wants.push(w); }
@@ -34,6 +41,12 @@ impl App {
     pub fn secs(&self) -> f64 { self.epoch.elapsed().as_secs_f64() }
     /// The time on the wall.
     pub fn now(&self) -> chrono::NaiveDateTime { self.fixed.map_or_else(|| chrono::Local::now().naive_local(), |f| f.0) }
+    /// Changes with the minute (the island draws anew then) and with `Event::Control`.
+    pub fn status(&self) -> Status {
+        Status { time: self.now().format(if super::window::clock_24h() { "%H:%M" } else { "%-I:%M" }).to_string(), battery: self.control.battery.map(|(percent, plugged)| Battery { percent, plugged, low: percent <= 15 && !plugged }), language: self.control.language.clone() }
+    }
+    /// The next keyboard language, in the window in front.
+    pub fn next_language(&self) { self.ask(|s| s.control.next_language()); }
     /// `timer::tick()`, for `Run::left_ms`.
     pub fn tick(&self) -> u64 { self.fixed.map_or_else(timer::tick, |f| f.1) }
     /// Where the song is, seconds.
@@ -41,6 +54,13 @@ impl App {
     pub fn seek(&mut self, to: f64) { let n = self.secs(); self.play.seeked(to, n); self.ask(|s| s.media.seek(to)); }
     /// An app's icon by its id (or a file's by its path); asks for it the first time.
     pub fn icon(&self, id: &str) -> Option<Image> { self.icons.get(id).cloned().or_else(|| self.ask(|s| s.data.apps.icon(id, 64)).flatten()) }
+    /// Asks the calls' service something.
+    pub fn calls(&self, f: impl FnOnce(&call::Calls)) { if let Some(c) = self.svc.as_ref().and_then(|s| s.call.as_ref()) { f(c); } }
+    pub fn call_level(&self) -> f32 { let mut l = self.loud; self.calls(|c| l = c.level()); l }
+    /// Windows or Tuck is about to go: the film is finished, what was muted for a call is given back.
+    pub fn finish(&mut self) { self.quick.stop(); if let Some(s) = &mut self.svc { s.call = None; crate::sys::mics::give_back(); } }
+    /// The notch, not the floating island.
+    pub fn notch(&self) -> bool { self.settings.shape == settings::Shape::Notch }
     pub fn playing(&self) -> bool { self.media.current.as_ref().is_some_and(|t| t.playing) }
 
     /// Remembers what an event says. The island shows what pops up.
@@ -61,9 +81,12 @@ impl App {
             Event::Audio(a) => self.audio = a.clone(),
             Event::Control(c) => self.control = c.clone(),
             Event::Notice(n) => { self.notices.retain(|o| o.id != n.id); let at = self.notices.iter().position(|o| o.at <= n.at).unwrap_or(self.notices.len()); self.notices.insert(at, n.clone()); self.notices.truncate(100); }
+            Event::Widgets(_) | Event::Look => {}
             Event::NoticeGone(id) => self.notices.retain(|o| o.id != *id),
+            Event::Call(c) => self.call = c.clone(),
+            Event::Wake => {}
             Event::Data(u) => match u {
-                Update::Settings(s) => { self.arabic = s.arabic(); self.settings = s.clone(); }
+                Update::Settings(s) => { self.arabic = s.arabic(); self.settings = s.clone(); self.ask(|v| v.dock.follow(s)); }
                 Update::Timer(t) => self.timers = t.clone(),
                 Update::SignIn(google::SignIn::Done(email)) => {
                     self.sign_in = Default::default();
@@ -88,5 +111,17 @@ impl App {
                 Update::Rang(_) | Update::Downloaded(_) | Update::Apps | Update::Claude(_) => {}
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test] fn the_status_says_what_the_taskbar_said() {
+        let mut a = App::new(Default::default(), false);
+        assert_eq!(a.status().battery, None);
+        a.control.language = "AR".into();
+        for (b, low) in [((15, false), true), ((15, true), false), ((16, false), false)] { a.control.battery = Some(b); assert_eq!(a.status().battery, Some(Battery { percent: b.0, plugged: b.1, low })); }
+        assert!(a.status().language == "AR" && a.status().time.contains(':'));
     }
 }

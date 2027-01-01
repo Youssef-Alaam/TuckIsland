@@ -49,12 +49,23 @@ impl Media {
 impl Page for Media {
     /// One card whatever is in it: lists scroll.
     fn height(&self, _app: &App) -> f32 { CARD }
+    fn notch_height(&self, app: &App) -> f32 {
+        let t = app.media.current.as_ref();
+        match self.lower(app) {
+            Lower::Mixer | Lower::Players => 176.0,
+            _ => 54.0 + 10.0 + t.filter(|t| seekable(t)).map_or(0.0, |_| 26.0) + if t.is_some() && !app.lyrics.lines.is_empty() { 48.0 } else { 0.0 } + 28.0,
+        }
+    }
 
     fn beat(&self, app: &App) -> Option<f64> {
         if !app.playing() { return None; }
         match self.lower(app) {
             Lower::Lyrics => Some(0.25),
-            Lower::Controls => app.media.current.as_ref().filter(|t| seekable(t)).map(|_| 0.5),
+            // the line changes with the song, the bar twice a second
+            Lower::Controls => {
+                let next = if app.notch() { let at = app.position(); app.lyrics.lines.iter().find(|l| l.0 > at).map(|l| l.0 - at + 0.02) } else { None };
+                app.media.current.as_ref().filter(|t| seekable(t)).map(|_| 0.5).into_iter().chain(next).reduce(f64::min)
+            }
             Lower::Players | Lower::Mixer => None,
         }
     }
@@ -62,6 +73,7 @@ impl Page for Media {
     fn shown(&mut self, _app: &mut App) { self.drag = None; }
 
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
+        if app.notch() { return self.draw_notch(ui, r, app); }
         let lower = self.lower(app);
         let track = app.media.current.clone();
 
@@ -134,6 +146,72 @@ impl Page for Media {
 }
 
 impl Media {
+    /// The song and its keys, the bar, two lines of what is sung, the volume. Mixer and players take the place under the song.
+    fn draw_notch(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
+        const COVER: f32 = 54.0;
+        let lower = self.lower(app);
+        let track = app.media.current.clone();
+        let cover = Rect::new(r.x, r.y, COVER, COVER);
+        match track.as_ref().and_then(|t| t.cover.as_ref()) {
+            Some(c) => ui.image(c, cover, 12.0),
+            None => { ui.rect(cover, 12.0, TILE); ui.icon('\u{E002}', cover, 24.0, SOFT); }
+        }
+        let tx = cover.right() + 13.0;
+        if let Some(t) = &track {
+            let (back, forward) = if ui.arabic { ('\u{E893}', '\u{E892}') } else { ('\u{E892}', '\u{E893}') };
+            let key = |n: f32| Rect::new(r.right() - 34.0 * (3.0 - n) + 2.0, cover.cy() - 16.0, 32.0, 32.0);
+            if skip_track(ui, id("previous", 0), key(0.0), back, t.can_previous, "This player has no previous song here") { app.ask(|s| s.media.previous()); }
+            if ui.icon_button(id("toggle", 0), key(1.0), if t.playing { '\u{E769}' } else { '\u{E768}' }, 19.0) { app.ask(|s| s.media.toggle()); }
+            if skip_track(ui, id("next", 0), key(2.0), forward, t.can_next, "This player has no next song here") { app.ask(|s| s.media.next()); }
+            let w = key(0.0).x - tx - 6.0;
+            let title = if t.title.is_empty() { ui.t("Unknown title") } else { &t.title };
+            ui.text(title, Rect::new(tx, r.y + 7.0, w, 21.0), TITLE);
+            let by = if t.artist.is_empty() { &t.player } else { &t.artist };
+            ui.text(by, Rect::new(tx, r.y + 28.0, w, 18.0), Text { color: SOFT, ..BODY });
+        } else {
+            self.drag = None;
+            ui.label("Nothing playing. Start music or a video in any app.", Rect::new(tx, r.y + 9.0, r.right() - tx, 38.0), Text { color: SOFT, ..BODY.lines(2) });
+        }
+        let mut y = cover.bottom() + 8.0;
+        let foot = Rect::new(r.x, r.bottom() - 28.0, r.w, 28.0);
+        match lower {
+            Lower::Mixer => mixer(ui, Rect::new(r.x, y, r.w, foot.y - y - 4.0), app),
+            Lower::Players => if players(ui, Rect::new(r.x, y, r.w, foot.y - y - 4.0), app) { self.lower = Lower::Controls; },
+            _ => if let Some(t) = &track {
+                if seekable(t) { let p = app.position(); self.seek(ui, Rect::new(r.x, y, r.w, 24.0), app, t, p); y += 26.0; } else { self.drag = None; }
+                let l = &app.lyrics.lines;
+                if !l.is_empty() {
+                    let now = line_now(l, app.position());
+                    let line = |n: Option<usize>| n.and_then(|n| l.get(n)).map_or("", |l| l.1.as_str());
+                    ui.text(line(now), Rect::new(r.x, y + 1.0, r.w, 22.0), Text::new(15.0, TEXT).bold());
+                    ui.text(line(Some(now.map_or(0, |n| n + 1))), Rect::new(r.x, y + 23.0, r.w, 19.0), Text { color: SOFT, ..BODY });
+                }
+            }
+        }
+        // ---- the foot: volume, ten seconds back and on, and the two lists
+        let mut x = foot.right();
+        for (to, glyph, name, there) in [(Lower::Mixer, '\u{E9E9}', "Mixer", true), (Lower::Players, '\u{E8AB}', "Players", app.media.players.len() > 1)] {
+            if !there { continue; }
+            x -= 30.0;
+            let (b, i) = (Rect::new(x, foot.y, 28.0, 28.0), id("lower", to as usize));
+            ui.tip(i, b, name);
+            if ui.click(i, b) { self.lower = if lower == to { Lower::Controls } else { to }; self.drag = None; ui.again(); }
+            if lower == to { ui.rect(b, 14.0, LINE); } else if ui.hot(b) { ui.rect(b, 14.0, TILE_HOT); }
+            ui.icon(glyph, b, 15.0, if lower == to { TEXT } else { SOFT });
+        }
+        if let Some(t) = track.as_ref().filter(|t| seekable(t)) {
+            for (n, words, by) in [(1, "\u{200E}+10", 10.0), (0, "\u{200E}\u{2212}10", -10.0)] {
+                x -= 34.0;
+                let b = Rect::new(x, foot.y, 32.0, 28.0);
+                if ui.click(id("skip", n), b) { let to = (app.position() + by).clamp(0.0, t.duration); app.seek(to); ui.again(); }
+                if ui.hot(b) { ui.rect(b, 14.0, TILE_HOT); }
+                ui.text(words, b, Text { color: SOFT, ..Text::new(12.0, SOFT).medium().center() });
+            }
+        }
+        let (now, muted) = (app.audio.volume, app.audio.muted);
+        if ui.icon_button(id("mute", 0), Rect::new(foot.x - 5.0, foot.y, 28.0, 28.0), if muted { '\u{E74F}' } else { '\u{E767}' }, 16.0) { app.audio.muted = !muted; app.ask(|s| s.audio.set_muted(!muted)); ui.again(); }
+        if let Some(v) = ui.slider(id("volume", 0), Rect::new(foot.x + 31.0, foot.y, x - foot.x - 31.0 - 12.0, 28.0), now) { app.audio.volume = v; app.ask(|s| s.audio.set_volume(v)); ui.again(); }
+    }
     fn seek(&mut self, ui: &mut Ui, r: Rect, app: &mut App, t: &Track, position: f64) {
         let key = format!("{}\n{}\n{}", t.player_id, t.title, t.artist);
         if self.drag.as_ref().is_some_and(|d| d.0 != key) { self.drag = None; }

@@ -100,6 +100,11 @@ impl Apps {
 
 impl Page for Apps {
     fn height(&self, _app: &App) -> f32 { CARD }
+    /// In the notch five stand in a row, and it is as high as its rows.
+    fn notch_height(&self, app: &App) -> f32 {
+        let n = app.settings.favourites.len();
+        if self.editing { CARD } else if n == 0 { 110.0 } else { (n.div_ceil(5) as f32 * 88.0 - 8.0 + if n % 5 == 0 { 32.0 } else { 0.0 }).min(256.0) }
+    }
     fn shown(&mut self, _app: &mut App) { *self = Self::default(); }
     fn draw(&mut self, ui: &mut Ui, r: Rect, app: &mut App) {
         let all = app.ask(|s| s.data.apps.all()).unwrap_or_default();
@@ -111,15 +116,17 @@ impl Page for Apps {
             if ui.button(id("edit", 0), Rect::new(r.cx() - w / 2.0, r.cy() - 4.0, w, 32.0), "Add apps", true) { self.open_editor(ui); }
             return;
         }
+        let notched = app.notch();
+        let (cols, wide, high) = if notched { (5, 64.0, 80.0) } else { (COLS, TILE_W, TILE_H) };
         let n = favourites.len();
-        let rows = n.div_ceil(COLS);
-        let gap = (r.w - COLS as f32 * TILE_W) / (COLS - 1) as f32;
+        let rows = n.div_ceil(cols);
+        let gap = (r.w - cols as f32 * wide) / (cols - 1) as f32;
         // one row stands in the middle of the card
-        let (left, down) = if rows == 1 { ((COLS - n) as f32 * (TILE_W + gap) / 2.0, (r.h - TILE_H) / 2.0) } else { (0.0, 0.0) };
-        let tile = |top: f32, i: usize| Rect::new(r.x + left + (i % COLS) as f32 * (TILE_W + gap), top + down + (i / COLS) as f32 * (TILE_H + ROW_GAP), TILE_W, TILE_H);
+        let (left, down) = if rows == 1 && !notched { ((cols - n) as f32 * (wide + gap) / 2.0, (r.h - high) / 2.0) } else { (0.0, 0.0) };
+        let tile = |top: f32, i: usize| Rect::new(r.x + left + (i % cols) as f32 * (wide + gap), top + down + (i / cols) as f32 * (high + ROW_GAP), wide, high);
         // the pencil shows while the mouse is on the card: in a free place, or under full rows
-        let below = rows > 1 && n % COLS == 0;
-        let total = down + rows as f32 * (TILE_H + ROW_GAP) - ROW_GAP + if below { 32.0 } else { 0.0 };
+        let below = (rows > 1 || notched) && n % cols == 0;
+        let total = down + rows as f32 * (high + ROW_GAP) - ROW_GAP + if below { 32.0 } else { 0.0 };
         let on_card = ui.hot(r);
         let (mut opened, mut edit) = (false, false);
         ui.scroll(id("grid", 0), r, total, |ui, top| {
@@ -128,11 +135,11 @@ impl Page for Apps {
                 if t.bottom() < r.y || t.y > r.bottom() { continue; }
                 if ui.click(id("app", i), t) { app.ask(|s| s.data.apps.launch(f)); opened = true; }
                 if ui.hot(t) { ui.rect(t, 12.0, TILE_HOT); }
-                picture(ui, app, f, Rect::new(t.cx() - 20.0, t.y + 16.0, 40.0, 40.0));
-                ui.text(&name(&all, f), Rect::new(t.x + 4.0, t.y + 64.0, t.w - 8.0, 16.0), SMALL.center());
+                picture(ui, app, f, Rect::new(t.cx() - 20.0, t.y + if notched { 9.0 } else { 16.0 }, 40.0, 40.0));
+                ui.text(&name(&all, f), Rect::new(t.x + 2.0, t.y + if notched { 55.0 } else { 64.0 }, t.w - 4.0, 16.0), SMALL.center());
             }
             if on_card {
-                let at = if rows == 1 { Rect::new(r.right() - 32.0, r.bottom() - 32.0, 32.0, 32.0) }
+                let at = if rows == 1 && !notched { Rect::new(r.right() - 32.0, r.bottom() - 32.0, 32.0, 32.0) }
                     else if below { Rect::new(r.right() - 32.0, top + total - 32.0, 32.0, 32.0) }
                     else { let t = tile(top, n); Rect::new(t.cx() - 16.0, t.y + 16.0, 32.0, 32.0) };
                 edit = ui.icon_button(id("edit", 0), at, '\u{E70F}', 13.0);

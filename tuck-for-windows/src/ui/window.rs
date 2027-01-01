@@ -35,6 +35,9 @@ pub trait Scene {
     /// A game, a film or a show covers the island's screen, or no longer does.
     fn full_screen(&mut self, _on: bool) {}
     fn test_page(&mut self, _n: usize) {}
+    fn test_fold(&mut self) {}
+    /// Sends Tuck out: 0 music, 1 it ends, 2 a tick, 3 a timer, 4 a message, 5 prayer, 6 rain, 7 battery low, 8 night, 9 morning, 10 a walk, 11 a click.
+    fn test_trip(&mut self, _n: usize) {}
     /// Breaks a part on purpose: 0 the island itself, 1 music, 2 sound, 3 controls, 4 notifications.
     fn test_break(&mut self, _part: usize) {}
     /// For the live test: what the island thinks, without anything private.
@@ -61,9 +64,13 @@ pub(super) const MOODS: [(Option<Mood>, &str); 5] = [(None, "Auto"), (Some(Mood:
 
 const WM_TRAY: u32 = WM_APP + 2;
 /// Only when started with TUCK_TEST=<file>: scripts/live_test.py plays the user. wParam: 1 page, 2 click, 3 wheel, 4 character,
-/// 5 key, 6 fold, 7 write the state to the file, 8 press only, 9 move, 10 break a part. lParam: the page, the character, or x | y << 16.
+/// 5 key, 6 fold, 7 write the state to the file, 8 press only, 9 move, 10 break a part, 11 send Tuck out. lParam: the page, the character, or x | y << 16.
 const WM_TEST: u32 = WM_APP + 9;
 pub(super) fn testing() -> Option<&'static std::path::Path> { static T: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new(); T.get_or_init(|| std::env::var_os("TUCK_TEST").map(PathBuf::from)).as_deref() }
+
+/// With TUCK_BESIDE set this copy runs beside the installed one, for trying things: give it TUCK_DATA and TUCK_GUARD_DIR too.
+pub fn beside() -> bool { std::env::var_os("TUCK_BESIDE").is_some() }
+pub fn class() -> PCWSTR { if beside() { w!("TuckIslandBeside") } else { w!("TuckIsland") } }
 
 /// Between two looks at a mouse that is far away.
 const REST: Duration = Duration::from_millis(12);
@@ -91,6 +98,8 @@ fn local(h: HWND, scale: f32) -> (f32, f32) { unsafe {
 fn track(h: HWND) {
     with(|w| {
         let (x, y) = local(h, w.scale);
+        super::dock::mouse();
+        super::out::mouse();
         let near = x > -100.0 && y > -100.0 && x < W + 100.0 && y < H + 100.0;
         w.scene.passing(x, y, near && under(h));
         let over = w.down || w.scene.hit(x, y);
@@ -154,7 +163,7 @@ fn heard(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT { unsafe {
                 2 => w.pending.extend([(Input::Down, x, y), (Input::Up, x, y)]), 8 => w.pending.push((Input::Down, x, y)), 9 => w.pending.push((Input::Move, x, y)),
                 3 => w.pending.extend([(Input::Move, W / 2.0, 100.0), (Input::Wheel(l as i32 as f32), W / 2.0, 100.0)]),
                 4 => w.pending.extend(char::from_u32(l).map(|c| (Input::Char(c), 0.0, 0.0))), 5 => w.pending.push((Input::Key(l as u16), 0.0, 0.0)), 6 => w.pending.push((Input::Leave, 0.0, 0.0)),
-                10 => w.scene.test_break(l as usize),
+                10 => w.scene.test_break(l as usize), 11 => w.scene.test_trip(l as usize),
                 7 => { let _ = std::fs::write(testing().unwrap(), w.scene.state()); }
                 _ => {}
             }
@@ -168,7 +177,7 @@ fn heard(h: HWND, m: u32, wp: WPARAM, lp: LPARAM) -> LRESULT { unsafe {
 } }
 
 /// The screen the island belongs to: by name, else the main one.
-fn screen(name: Option<&str>) -> (HMONITOR, MONITORINFOEXW) { unsafe {
+pub(super) fn screen(name: Option<&str>) -> (HMONITOR, MONITORINFOEXW) { unsafe {
     extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, l: LPARAM) -> BOOL { unsafe { (*(l.0 as *mut Vec<HMONITOR>)).push(m); } true.into() }
     let mut all: Vec<HMONITOR> = vec![];
     let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize));
@@ -176,8 +185,19 @@ fn screen(name: Option<&str>) -> (HMONITOR, MONITORINFOEXW) { unsafe {
     all.iter().find(|a| name.is_some_and(|n| n == device(&a.1))).or_else(|| all.iter().find(|a| a.1.monitorInfo.dwFlags & MONITORINFOF_PRIMARY != 0)).or(all.first()).copied()
         .unwrap_or_else(|| { let m = MonitorFromPoint(POINT::default(), MONITOR_DEFAULTTOPRIMARY); (m, info(m)) })
 } }
-fn info(m: HMONITOR) -> MONITORINFOEXW { unsafe { let mut i = MONITORINFOEXW::default(); i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; let _ = GetMonitorInfoW(m, &mut i as *mut _ as *mut MONITORINFO); i } }
+pub(super) fn info(m: HMONITOR) -> MONITORINFOEXW { unsafe { let mut i = MONITORINFOEXW::default(); i.monitorInfo.cbSize = size_of::<MONITORINFOEXW>() as u32; let _ = GetMonitorInfoW(m, &mut i as *mut _ as *mut MONITORINFO); i } }
 fn device(i: &MONITORINFOEXW) -> String { let n = i.szDevice.iter().position(|c| *c == 0).unwrap_or(32); String::from_utf16_lossy(&i.szDevice[..n]) }
+
+/// Every screen: left, top, right, bottom in pixels, and its scale.
+pub(super) fn screens() -> Vec<([f32; 4], f32)> { unsafe {
+    extern "system" fn each(m: HMONITOR, _: HDC, r: *mut RECT, l: LPARAM) -> BOOL { unsafe {
+        let (mut dx, mut dy) = (96, 96); let _ = GetDpiForMonitor(m, MDT_EFFECTIVE_DPI, &mut dx, &mut dy);
+        let r = *r; (*(l.0 as *mut Vec<([f32; 4], f32)>)).push(([r.left as f32, r.top as f32, r.right as f32, r.bottom as f32], dx as f32 / 96.0)); true.into()
+    } }
+    let mut all = vec![];
+    let _ = EnumDisplayMonitors(None, None, Some(each), LPARAM(&mut all as *mut _ as isize));
+    all
+} }
 
 /// Puts the canvas where the settings say. Gives the scale of that screen.
 fn place(h: HWND, p: &Position) -> f32 { unsafe {
@@ -200,6 +220,7 @@ fn place(h: HWND, p: &Position) -> f32 { unsafe {
     flag(|f| f.scale.set(scale));
     scale
 } }
+pub(super) fn scale() -> f32 { flag(|f| f.scale.get()) }
 /// The settings moved the island.
 pub fn moved() { flag(|f| f.replace.set(true)); }
 pub(super) fn longest_away() -> (u32, String, u32) { let (a, (s, n), m) = (flag(|f| f.away.take()), flag(|f| f.slowest.take()), flag(|f| f.message.take())); (a, format!("{n} (slowest message {:#x} {}: {} ms)", m.1, m.2, m.0), s) }
@@ -208,6 +229,9 @@ pub(super) fn step(name: &'static str) {
     if testing().is_none() { return; }
     flag(|f| { let now = Instant::now(); let ms = f.since.replace(Some(now)).map_or(0, |s| (now - s).as_millis() as u32); if ms > f.slowest.get().0 { f.slowest.set((ms, name)); } });
 }
+/// This thread draws what moves under his eyes: when others keep every core busy it still gets its few milliseconds in time. At rest it
+/// does nothing, so it takes nothing from anybody.
+pub(super) fn draws() { unsafe { use windows::Win32::System::Threading::*; let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); } }
 /// Look where the mouse is although it did not move.
 pub fn look_again() { flag(|f| f.look.set(true)); }
 /// Another program took the keyboard since the last call.
@@ -218,6 +242,20 @@ pub fn follow(h: HWND, by: (f32, f32)) { unsafe {
     let s = flag(|f| f.scale.get());   // the canvas keeps its scale until it is let go
     let mut p = POINT::default(); let _ = GetCursorPos(&mut p);
     let _ = SetWindowPos(h, None, p.x - (by.0 * s) as i32, p.y - (by.1 * s) as i32, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+} }
+/// The notch stays on the top edge of the screen it was on, whatever the hand does.
+pub fn follow_along(h: HWND, by: f32) { unsafe {
+    let (s, mut p, mut r) = (flag(|f| f.scale.get()), POINT::default(), RECT::default());
+    let _ = GetCursorPos(&mut p); let _ = GetWindowRect(h, &mut r);
+    let _ = SetWindowPos(h, None, p.x - (by * s) as i32, r.top, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
+} }
+/// Let go: the top edge of the screen under the mouse.
+pub fn nearest_along() -> Option<Position> { unsafe {
+    let mut p = POINT::default(); GetCursorPos(&mut p).ok()?;
+    let i = info(MonitorFromPoint(p, MONITOR_DEFAULTTONEAREST));
+    let r = i.monitorInfo.rcMonitor;
+    let o = (p.x - r.left) as f32 / (r.right - r.left).max(1) as f32;
+    Some(Position { monitor: Some(device(&i)), side: Side::Top, offset: if (o - 0.5).abs() < 0.08 { 0.5 } else { o.clamp(0.0, 1.0) } })
 } }
 /// Let go: the nearest edge of the screen under the mouse. Near the middle of an edge it snaps to it.
 pub fn nearest(_h: HWND) -> Option<Position> { unsafe {
@@ -270,18 +308,25 @@ fn covered(ours: HWND) -> bool { unsafe {
     false
 } }
 
+/// The same for the dock, which is told right after the island was looked after: on one screen the answer is there already.
+pub(super) fn covered_too(dock: HWND, island: HWND) -> bool {
+    if unsafe { MonitorFromWindow(dock, MONITOR_DEFAULTTONEAREST) == MonitorFromWindow(island, MONITOR_DEFAULTTONEAREST) } { COVERED.load(std::sync::atomic::Ordering::Acquire) } else { covered(dock) }
+}
 /// Is something over the whole of the island's screen? Asked on a thread of its own, which hears when windows come and go:
 /// Windows may take a second to answer (it asks Explorer), and nobody may wait for that with a hand on the island.
 struct Cover { thread: u32 }
 static COVERED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 thread_local! { static HOOK: Cell<HWINEVENTHOOK> = const { Cell::new(HWINEVENTHOOK(std::ptr::null_mut())) }; static LOOK: Cell<bool> = const { Cell::new(true) }; }
+thread_local! { static OURS: Cell<isize> = const { Cell::new(0) }; }
+fn ours_now() -> HWND { HWND(OURS.with(|o| o.get()) as _) }
 /// Another window came to the front, or the one in front changed its size (F11).
 extern "system" fn front(_: HWINEVENTHOOK, e: u32, h: HWND, object: i32, _: i32, _: u32, _: u32) { unsafe {
     if e == EVENT_SYSTEM_FOREGROUND {
         let mut pid = 0; GetWindowThreadProcessId(h, Some(&mut pid));
         let old = HOOK.with(|k| k.replace(if pid != 0 && pid != std::process::id() { SetWinEventHook(EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_LOCATIONCHANGE, None, Some(front), pid, 0, WINEVENT_OUTOFCONTEXT) } else { HWINEVENTHOOK::default() }));
         if !old.is_invalid() { let _ = UnhookWinEvent(old); }
-    } else if object != OBJID_WINDOW.0 || h != GetForegroundWindow() { return; }
+    } else if object == OBJID_CARET.0 { return super::out::caret_moved(ours_now()); }
+    else if object != OBJID_WINDOW.0 || h != GetForegroundWindow() { return; }
     LOOK.with(|l| l.set(true));
 } }
 impl Cover {
@@ -294,6 +339,7 @@ impl Cover {
             let _ = tell.send(windows::Win32::System::Threading::GetCurrentThreadId());
             struct Hooks(HWINEVENTHOOK);
             impl std::ops::Drop for Hooks { fn drop(&mut self) { unsafe { let _ = UnhookWinEvent(self.0); let old = HOOK.with(|k| k.replace(Default::default())); if !old.is_invalid() { let _ = UnhookWinEvent(old); } } } }
+            OURS.with(|o| o.set(h));
             let _hooks = Hooks(SetWinEventHook(EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, None, Some(front), 0, 0, WINEVENT_OUTOFCONTEXT));
             front(_hooks.0, EVENT_SYSTEM_FOREGROUND, GetForegroundWindow(), 0, 0, 0, 0);
             loop {
@@ -301,6 +347,8 @@ impl Cover {
                 if LOOK.with(|l| l.replace(false)) {
                     let on = covered(ours);
                     if COVERED.swap(on, std::sync::atomic::Ordering::AcqRel) != on { let _ = PostMessageW(Some(ours), WM_NULL, WPARAM(0), LPARAM(0)); }
+                    super::dock::windows_moved();
+                    super::out::windows_moved(ours);
                     // a window being dragged tells of every step
                     std::thread::sleep(Duration::from_millis(80));
                     continue;
@@ -415,12 +463,13 @@ pub fn run(make: impl FnOnce(HWND) -> Box<dyn Scene>) -> Result<()> { unsafe {
     { use windows::Win32::System::Threading::*; let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL); }
     let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     let inst: HINSTANCE = GetModuleHandleW(None)?.into();
-    let cls = w!("TuckIsland");
+    let cls = class();
     RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: inst, lpszClassName: cls, ..Default::default() });
     let h = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE | WS_EX_LAYERED | WS_EX_TRANSPARENT,
         cls, w!("Tuck"), WS_POPUP, 0, 0, 10, 10, None, None, Some(inst), None)?;
     RegisterRawInputDevices(&[RAWINPUTDEVICE { usUsagePage: 1, usUsage: 2, dwFlags: RIDEV_INPUTSINK, hwndTarget: h }], size_of::<RAWINPUTDEVICE>() as u32)?;
     let _ = OleInitialize(None);
+    draws();
     let scene = make(h);
     let mut scale = place(h, &scene.position());
     WIN.with(|w| *w.borrow_mut() = Some(Win { scene, pending: vec![], over: false, down: false, scale }));
@@ -454,7 +503,7 @@ pub fn run(make: impl FnOnce(HWND) -> Box<dyn Scene>) -> Result<()> { unsafe {
         step("waiting messages");
         if flag(|f| f.look.take()) { track(h); }
         step("mouse");
-        if flag(|f| f.pressed.take()) { with(|w| if !w.over { w.scene.outside(); }); }
+        if flag(|f| f.pressed.take()) { super::dock::pressed(); with(|w| if !w.over { w.scene.outside(); }); }
         if cover.over() != full { full = !full; with(|w| w.scene.full_screen(full)); }
         let held = with(|w| w.down).unwrap_or(false);   // not under the user's hand
         let replace = !held && flag(|f| f.replace.take());

@@ -1,7 +1,7 @@
 //! What the user chose. A field missing from the file, or one that can't be read, takes its default alone.
 use super::{store::Store, weather::Place};
 use super::{Update, util::{lenient, lock, only_good}};
-use crate::bus::{Bus, Event};
+use crate::{bus::{Bus, Event}, core::dock::{Pin, Size}};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::{Arc, Mutex};
@@ -23,6 +23,10 @@ pub struct PageChoice { pub page: Page, pub shown: bool }
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Side { #[default] Top, Bottom, Left, Right }
+/// What Tuck looks like at the top of the screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Shape { /** joined to the top edge */ #[default] Notch, /** floats, on any edge */ Island }
 /// Where the dots of the pages are.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub enum Dots { #[default] Right, /** as in Tuck Island */ Bottom }
@@ -66,6 +70,11 @@ pub struct NoticeRules {
     pub known: Vec<KnownApp>,
 }
 
+/// The dock at the bottom of the main screen.
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Dock { /** off by default */ pub on: bool, pub size: Size, /** the taskbar never comes, not even at the edge; off: it hides itself */ pub hide_taskbar: bool, /** in order; None: never on yet, the first ones are looked up then */ pub pins: Option<Vec<Pin>> }
+
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Settings {
@@ -75,9 +84,12 @@ pub struct Settings {
     /// Every page once, in the user's order.
     pub pages: Vec<PageChoice>,
     pub dots: Dots,
+    pub shape: Shape,
     pub hide_popups: bool,
     /// What Tuck does all the time; None: as it fits.
     pub tuck: Option<crate::core::mood::Mood>,
+    /// How often he leaves the notch.
+    pub trips: crate::core::life::Energy,
     /// Off by default: it sends song titles to a website.
     pub lyrics: bool,
     /// None: no weather.
@@ -94,6 +106,10 @@ pub struct Settings {
     pub claude_code: bool,
     /// Pomodoro lengths, minutes.
     pub pomodoro: super::timer::Lengths,
+    pub dock: Dock,
+    /// How dock and widgets look, together.
+    pub looks: crate::widgets::look::Choice,
+    pub widgets: crate::widgets::Config,
 }
 impl Settings {
     /// The language to show: true for Arabic (follows Windows on `Auto`).
@@ -110,6 +126,7 @@ impl Settings {
             seen.insert(Page::Home);
         }
         self.pages.extend(Page::ALL.iter().filter(|p| !seen.contains(p)).map(|&page| PageChoice { page, shown: true }));
+        if let Some(p) = &mut self.dock.pins { let mut seen = std::collections::HashSet::new(); p.retain(|p| !p.id.is_empty() && seen.insert(p.id.to_lowercase())); }
         self.position.offset = if self.position.offset.is_finite() { self.position.offset.clamp(0.0, 1.0) } else { 0.5 };
         for m in [&mut self.pomodoro.work, &mut self.pomodoro.short_break, &mut self.pomodoro.long_break] { *m = (*m).clamp(1, 180); }
     }
@@ -117,7 +134,8 @@ impl Settings {
     fn from_saved(mut saved: Value) -> (Self, bool) {
         // one page this version doesn't know must not lose the order of the others
         let list = |saved: &mut Value, key: &str, clean: fn(&mut Value) -> bool| saved.get_mut(key).is_some_and(clean);
-        let lost = list(&mut saved, "pages", only_good::<PageChoice>) | list(&mut saved, "calendars", only_good::<CalendarLink>) | list(&mut saved, "favourites", only_good::<String>);
+        let lost = list(&mut saved, "pages", only_good::<PageChoice>) | list(&mut saved, "calendars", only_good::<CalendarLink>) | list(&mut saved, "favourites", only_good::<String>)
+            | saved.get_mut("dock").and_then(|d| d.get_mut("pins")).is_some_and(only_good::<Pin>);
         let (mut s, more): (Self, bool) = lenient(saved);
         s.tidy();
         (s, lost || more)
@@ -161,9 +179,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             language: Language::Auto, start_with_windows: false, pages: Page::ALL.iter().map(|&page| PageChoice { page, shown: true }).collect(),
-            dots: Dots::Right, hide_popups: true, tuck: None, lyrics: false, weather_city: None, fahrenheit: false, calendars: vec![], favourites: vec![],
+            dots: Dots::Right, shape: Shape::Notch, hide_popups: true, tuck: None, trips: Default::default(), lyrics: false, weather_city: None, fahrenheit: false, calendars: vec![], favourites: vec![],
             notices: NoticeRules::default(), position: Position::default(), clipboard_history: false, claude_code: false,
-            pomodoro: Default::default(),
+            pomodoro: Default::default(), dock: Dock::default(), looks: Default::default(), widgets: Default::default(),
         }
     }
 }
@@ -230,6 +248,23 @@ mod tests {
         Shared::load(crate::bus::channel().0, store.clone());
         store.flush();
         assert_eq!(std::fs::read_dir(&d).unwrap().count(), 2, "the file and one copy");
+    }
+    #[test] fn the_docks_pins_are_kept_in_order() {
+        let (s, lost) = Settings::from_saved(json!({ "lyrics": true }));
+        assert!(!lost && s.dock == Dock::default() && !s.dock.on && s.dock.pins.is_none());
+        let p = |id: &str| Pin { id: id.into(), name: id.into(), exe: String::new() };
+        let (s, lost) = Settings::from_saved(json!({ "lyrics": true, "dock": { "on": true, "pins": [{ "id": "b", "name": "b" }, 7, { "id": "a", "name": "a", "exe": "" }, { "id": "B", "name": "twice" }] } }));
+        assert!(lost && s.lyrics && s.dock == Dock { on: true, size: Size::Medium, hide_taskbar: false, pins: Some(vec![p("b"), p("a")]) });
+        let store = Store::new(test_dir("settings-dock"));
+        let again = || Shared::load(crate::bus::channel().0, store.clone());
+        let s = again();
+        s.change(|s| s.dock = Dock { on: true, size: Size::Medium, hide_taskbar: false, pins: Some(vec![p("a"), p("b"), p("c")]) });
+        s.change(|s| { let l = s.dock.pins.as_mut().unwrap(); crate::core::dock::moved(l, 2, 0); l.retain(|x| x.id != "a"); });
+        store.flush();
+        assert_eq!(again().get().dock.pins, Some(vec![p("c"), p("b")]));
+        // unpinned to the last one: they do not come back by themselves
+        s.change(|s| s.dock.pins = Some(vec![])); store.flush();
+        assert_eq!(again().get().dock.pins, Some(vec![]));
     }
     #[test] fn changes_are_kept_and_told() {
         let d = test_dir("settings");

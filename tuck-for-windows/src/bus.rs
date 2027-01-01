@@ -18,6 +18,13 @@ pub enum Event {
     NoticeGone(u32),
     Control(crate::sys::control::State),
     Data(crate::data::Update),
+    Widgets(crate::widgets::board::News),
+    /// Another look, or another wallpaper under "From wallpaper".
+    Look,
+    /// A call began, changed or ended.
+    Call(Option<crate::sys::call::State>),
+    /// Something the island asks about itself is over (a recording): only to wake it.
+    Wake,
 }
 
 #[derive(Clone)]

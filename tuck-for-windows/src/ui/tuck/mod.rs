@@ -1,5 +1,5 @@
 //! Tuck in his slot: his life (`core::tuck`) and his looks (`art`), put on the island at the right place and size.
-mod art;
+pub mod art;
 use super::{gfx::{Gfx, Rect}, paint::Pen, slot::{Character, Look}};
 use crate::core::{mood::Mood, tuck::{mix, smooth, Tuck, CHAIR_AWAY, HOME, K, STAGE}};
 
@@ -27,6 +27,7 @@ impl Character for Gnome {
     fn outside(&self) -> bool { self.tuck.outside() }
     fn draw(&mut self, g: &Gfx, r: Rect, l: Look) {
         self.tuck.follow(l.mood);
+        self.tuck.sit(l.seated.map(f64::from));
         self.tuck.advance(self.since(l), l.beat as f64, eyes(l));
         self.seen = Some((l.mood, l.age));
         // room for all of him: his place is the right end of the stage. In a narrow one (the island on a side of the
